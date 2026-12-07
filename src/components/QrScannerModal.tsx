@@ -124,17 +124,17 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-fade-in">
       <div className="relative w-full max-w-sm overflow-hidden bg-silk-900 border border-silk-700 rounded-2xl flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-silk-800 bg-silk-850">
+        <div className="flex items-center justify-between px-4 py-3 border-b hairline-border bg-silk-850">
           <div className="flex items-center gap-2">
-            <Scan className="w-4 h-4 text-slate-300" />
-            <h3 className="text-xs font-bold text-slate-100 tracking-wide uppercase">{title}</h3>
+            <Scan className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
+            <h3 className="text-sm font-medium text-[#ededee]">{title}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-silk-800 transition-all"
+            className="p-1.5 rounded-lg text-silk-400 hover:text-[#ededee] hover:bg-silk-800 transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
 
@@ -180,7 +180,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="w-full py-2 bg-silk-800 hover:bg-silk-700 text-slate-300 rounded-xl text-xs font-semibold transition-all"
+            className="w-full py-2 bg-silk-800 hover:bg-silk-700 text-silk-200 rounded-lg text-xs font-medium transition-colors"
           >
             Cancel
           </button>

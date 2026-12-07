@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, archs, assistant, library, settings, store
+from . import __version__, archs, assistant, library, settings, store, updates
 from .context import fit_messages
 from .coordinator import coordinator
 from .downloads import downloads
@@ -488,14 +488,15 @@ def create_app() -> FastAPI:
             raise HTTPException(502, str(e))
 
     @app.get("/api/hf/search")
-    async def hf_search(q: str = "", kind: str = "chat"):
+    async def hf_search(q: str = "", kind: str = "chat", author: str = ""):
         query = q.strip()
-        if not query:
+        author_filter = author.strip().lstrip("@")
+        if not query and not author_filter:
             return {"results": []}
         if "huggingface.co/" in query:
             query = store.parse_repo_id(query).split("/")[-1]
         try:
-            results = await asyncio.to_thread(store.search, query, kind, arch_check)
+            results = await asyncio.to_thread(store.search, query, kind, arch_check, author=author_filter)
         except store.StoreError as e:
             raise HTTPException(502, str(e))
         return {"results": results}
@@ -1038,6 +1039,10 @@ def create_app() -> FastAPI:
     def clear_logs():
         logger.clear()
         return {"ok": True}
+
+    @app.get("/api/updates/check")
+    async def check_updates(force: bool = False):
+        return await asyncio.to_thread(updates.check_github_release, __version__, force)
 
     @app.get("/api/logs/download")
     def download_report():

@@ -42,6 +42,8 @@ import {
   finalizeReplyText,
 } from '../src/services/replyGuard.ts';
 import { getLocalizedTextStyle, DEFAULT_STYLES, DEFAULT_THEME, APP_THEMES } from '../src/db/index.ts';
+import { contrastTextColor, parseHexColor } from '../src/utils/themePersistence.ts';
+import { compareSemver, isNewerVersion, selectReleaseAsset, checkForAppUpdate } from '../src/services/updater.ts';
 import type { Character, Group, MemoryNode, MemoryEdge, TextStylePreset, AppSettings, ApiKeyConfig } from '../src/types/index.ts';
 
 test('cleanArtifacts: strips empty {} brackets and Tavern tokens', () => {
@@ -645,7 +647,7 @@ test('Theme configuration: separates theme design from typography settings', () 
   // DEFAULT_THEME
   assert.ok(DEFAULT_THEME.fontFamily, 'DEFAULT_THEME must specify fontFamily');
   assert.ok(DEFAULT_THEME.lineHeight, 'DEFAULT_THEME must specify lineHeight');
-  assert.ok(['sans', 'serif', 'mono'].includes(DEFAULT_THEME.fontFamily));
+  assert.ok(['sans', 'serif', 'mono', 'pixel'].includes(DEFAULT_THEME.fontFamily));
   assert.ok(['normal', 'relaxed', 'loose'].includes(DEFAULT_THEME.lineHeight));
 
   // APP_THEMES
@@ -657,36 +659,38 @@ test('Theme configuration: separates theme design from typography settings', () 
     assert.ok(['normal', 'relaxed', 'loose'].includes(themeItem.theme.lineHeight));
   }
   assert.strictEqual(APP_THEMES.some((t) => t.id === 'cyberpunk-neon'), false, 'Neon theme must be removed');
-  const oled = APP_THEMES.find((t) => t.id === 'oled-black');
-  assert.ok(oled, 'Dedicated OLED Black theme must exist');
+  const oled = APP_THEMES.find((t) => t.id === 'pixel-monochrome');
+  assert.ok(oled, 'Dedicated Pixel Monochrome theme must exist');
   assert.strictEqual(oled!.theme.appBgColor, '#000000');
   assert.strictEqual(oled!.theme.bubbleOpacity, 1.0);
+  assert.strictEqual(oled!.theme.fontFamily, 'mono');
+  assert.strictEqual(oled!.theme.usePixelUiFont, true);
 });
 
 test('App theme selection preserves user custom typography settings', () => {
   const userCustomTheme: ThemeConfig = {
     ...DEFAULT_THEME,
-    fontFamily: 'pixel',
-    usePixelUiFont: true,
+    fontFamily: 'serif',
+    usePixelUiFont: false,
     fontSize: 18,
     lineHeight: 'loose',
   };
 
-  const sapphirePreset = APP_THEMES.find((pt) => pt.id === 'sapphire-ocean')!.theme;
+  const graphitePreset = APP_THEMES.find((pt) => pt.id === 'graphite-pixel')!.theme;
 
-  // Applying sapphire theme preset while preserving typography
+  // Applying preset while preserving custom typography
   const appliedTheme: ThemeConfig = {
-    ...sapphirePreset,
+    ...graphitePreset,
     fontFamily: userCustomTheme.fontFamily,
     usePixelUiFont: userCustomTheme.usePixelUiFont,
     fontSize: userCustomTheme.fontSize,
     lineHeight: userCustomTheme.lineHeight,
   };
 
-  assert.strictEqual(appliedTheme.accentColor, sapphirePreset.accentColor, 'Accent color must update to theme preset');
-  assert.strictEqual(appliedTheme.appBgColor, sapphirePreset.appBgColor, 'App background must update to theme preset');
-  assert.strictEqual(appliedTheme.fontFamily, 'pixel', 'Pixel font family must be preserved');
-  assert.strictEqual(appliedTheme.usePixelUiFont, true, 'Pixel UI toggle must be preserved');
+  assert.strictEqual(appliedTheme.accentColor, graphitePreset.accentColor, 'Accent color must update to theme preset');
+  assert.strictEqual(appliedTheme.appBgColor, graphitePreset.appBgColor, 'App background must update to theme preset');
+  assert.strictEqual(appliedTheme.fontFamily, 'serif', 'Custom font family must be preserved');
+  assert.strictEqual(appliedTheme.usePixelUiFont, false, 'Custom Pixel UI toggle must be preserved');
   assert.strictEqual(appliedTheme.fontSize, 18, 'Font size must be preserved');
   assert.strictEqual(appliedTheme.lineHeight, 'loose', 'Line height must be preserved');
 });
@@ -821,7 +825,11 @@ test('Dialogue history: strips past <thought> blocks and bounds recent dialogue 
 
 test('Theme palette: defines full app styling variables across root, surfaces, and accents', () => {
   const themes = APP_THEMES;
-  assert.ok(themes.length >= 5, 'Should have rich palette of app themes');
+  assert.strictEqual(themes.length, 4, 'Should define the 4 curated app themes');
+  assert.deepStrictEqual(
+    themes.map((t) => t.id),
+    ['pixel-monochrome', 'graphite-pixel', 'amber-crt', 'phosphor-green']
+  );
 
   for (const t of themes) {
     assert.ok(t.theme.appBgColor, `Theme ${t.id} must define appBgColor`);
@@ -1644,4 +1652,73 @@ test('extractStateFacts: records clothing and items that changed hands', () => {
   assert.ok(facts.length >= 1);
   assert.ok(facts.some((f) => /шарф/i.test(f.detail)));
   assert.strictEqual(extractStateFacts(['— Привет, как дела?', 'Привет!']).length, 0);
+});
+
+function lumOf(hex: string): number {
+  const [r, g, b] = parseHexColor(hex).map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+test('theme contrast: contrastTextColor keeps accent readability at or above WCAG AA 4.5:1', () => {
+  for (const item of APP_THEMES) {
+    const bgLum = lumOf(item.theme.accentColor);
+    const fgLum = lumOf(contrastTextColor(item.theme.accentColor));
+    const ratio = (Math.max(bgLum, fgLum) + 0.05) / (Math.min(bgLum, fgLum) + 0.05);
+    assert.ok(ratio >= 4.5, `Theme ${item.id} accent contrast ${ratio.toFixed(2)} is below 4.5`);
+  }
+});
+
+test('updater: compareSemver, isNewerVersion, selectReleaseAsset, and checkForAppUpdate with cache', async () => {
+  assert.strictEqual(compareSemver('v2.2.0', '2.1.0'), 1);
+  assert.strictEqual(compareSemver('2.1.0', '2.1.0'), 0);
+  assert.strictEqual(compareSemver('2.1.0-rc1', '2.1.0'), -1);
+  assert.strictEqual(isNewerVersion('2.1.0', 'v2.2.0'), true);
+  assert.strictEqual(isNewerVersion('2.1.0', '2.1.0'), false);
+
+  const assets = [
+    { name: 'notes.txt', browser_download_url: 'https://example.com/notes.txt', size: 120 },
+    { name: 'silklora-ai.apk', browser_download_url: 'https://example.com/silklora-ai.apk', size: 15_000_000 },
+    { name: 'server.zip', browser_download_url: 'https://example.com/server.zip', size: 8_000_000 },
+  ];
+  assert.strictEqual(selectReleaseAsset(assets, 'apk')?.browser_download_url, 'https://example.com/silklora-ai.apk');
+  assert.strictEqual(selectReleaseAsset(assets, 'server_zip')?.browser_download_url, 'https://example.com/server.zip');
+
+  const storeMap = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => storeMap.get(k) ?? null,
+    setItem: (k: string, v: string) => { storeMap.set(k, v); },
+  };
+  let fetchCalls = 0;
+  const mockFetch = (async () => {
+    fetchCalls += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v2.3.0',
+        name: 'SilkloraAI v2.3.0',
+        body: 'Improved UI and updater.',
+        html_url: 'https://github.com/Liedety/SilkloraAI/releases/tag/v2.3.0',
+        published_at: '2026-12-01T10:00:00Z',
+        assets,
+      }),
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+
+  const first = await checkForAppUpdate({ currentVersion: '2.1.0', fetchImpl: mockFetch, storage: mockStorage });
+  assert.strictEqual(first.hasUpdate, true);
+  assert.strictEqual(first.latestVersion, '2.3.0');
+  assert.strictEqual(first.apkUrl, 'https://example.com/silklora-ai.apk');
+  assert.strictEqual(fetchCalls, 1);
+
+  const second = await checkForAppUpdate({ currentVersion: '2.1.0', fetchImpl: mockFetch, storage: mockStorage });
+  assert.strictEqual(second.latestVersion, '2.3.0');
+  assert.strictEqual(fetchCalls, 1, 'Second check within 6h must hit cache');
+
+  const forced = await checkForAppUpdate({ currentVersion: '2.3.0', force: true, fetchImpl: mockFetch, storage: mockStorage });
+  assert.strictEqual(forced.hasUpdate, false);
+  assert.strictEqual(fetchCalls, 2);
 });

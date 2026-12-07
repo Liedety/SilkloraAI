@@ -53,24 +53,6 @@ export class SilkloraDatabase extends Dexie {
 
 export const db = new SilkloraDatabase();
 
-export const DEFAULT_THEME: ThemeConfig = {
-  id: 'graphite',
-  name: 'Graphite',
-  accentColor: '#52525b',
-  actionColor: '#a1a1aa',
-  appBgColor: '#09090b',
-  appSurfaceColor: '#111114',
-  bubbleUserBg: '#222227',
-  bubbleBotBg: '#141418',
-  bubbleRadius: 16,
-  bubbleOpacity: 0.92,
-  fontSize: 15,
-  backgroundTint: 0.72,
-  fontFamily: 'sans',
-  usePixelUiFont: false,
-  lineHeight: 'relaxed',
-};
-
 export interface LocalizedStyleDef {
   name: string;
   description: string;
@@ -173,157 +155,127 @@ export const DEFAULT_STYLES: TextStylePreset[] = [
 
 export const APP_THEMES: Array<{ id: string; name: string; theme: ThemeConfig }> = [
   {
-    id: 'graphite',
-    name: 'Graphite (Графит)',
+    id: 'pixel-monochrome',
+    name: 'Пиксельный монохром (Pixel Monochrome)',
     theme: {
-      id: 'graphite',
-      name: 'Graphite',
-      accentColor: '#52525b',
-      actionColor: '#a1a1aa',
-      appBgColor: '#09090b',
-      appSurfaceColor: '#111114',
-      bubbleUserBg: '#222227',
-      bubbleBotBg: '#141418',
-      bubbleRadius: 16,
-      bubbleOpacity: 0.92,
-      fontSize: 15,
-      backgroundTint: 0.72,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
-      lineHeight: 'relaxed',
-    },
-  },
-  {
-    id: 'oled-black',
-    name: 'OLED Pure Black (OLED Чёрный)',
-    theme: {
-      id: 'oled-black',
-      name: 'OLED Pure Black',
-      accentColor: '#3f3f46',
-      actionColor: '#d4d4d8',
+      id: 'pixel-monochrome',
+      name: 'Pixel Monochrome',
+      accentColor: '#ffffff',
+      actionColor: '#a3a3a3',
       appBgColor: '#000000',
-      appSurfaceColor: '#08080a',
-      bubbleUserBg: '#16161a',
-      bubbleBotBg: '#0a0a0d',
-      bubbleRadius: 14,
+      appSurfaceColor: '#0a0a0a',
+      bubbleUserBg: '#141414',
+      bubbleBotBg: '#0a0a0a',
+      bubbleRadius: 0,
       bubbleOpacity: 1.0,
       fontSize: 15,
-      backgroundTint: 0.96,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
+      backgroundTint: 0.85,
+      fontFamily: 'mono',
+      usePixelUiFont: true,
       lineHeight: 'relaxed',
     },
   },
   {
-    id: 'sapphire-ocean',
-    name: 'Nordic Slate (Нордический сланец)',
+    id: 'graphite-pixel',
+    name: 'Графитовый (Graphite Pixel)',
     theme: {
-      id: 'sapphire-ocean',
-      name: 'Nordic Slate',
-      accentColor: '#2c5282',
-      actionColor: '#8aaad0',
-      appBgColor: '#080c12',
-      appSurfaceColor: '#0f151f',
-      bubbleUserBg: '#162231',
-      bubbleBotBg: '#111722',
-      bubbleRadius: 16,
-      bubbleOpacity: 0.92,
+      id: 'graphite-pixel',
+      name: 'Graphite Pixel',
+      accentColor: '#e5e5e5',
+      actionColor: '#a3a3a3',
+      appBgColor: '#111111',
+      appSurfaceColor: '#181818',
+      bubbleUserBg: '#222222',
+      bubbleBotBg: '#161616',
+      bubbleRadius: 2,
+      bubbleOpacity: 0.96,
       fontSize: 15,
-      backgroundTint: 0.75,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
+      backgroundTint: 0.82,
+      fontFamily: 'mono',
+      usePixelUiFont: true,
       lineHeight: 'relaxed',
     },
   },
   {
-    id: 'emerald-abyss',
-    name: 'Forest Pine (Хвойный сланец)',
+    id: 'amber-crt',
+    name: 'Янтарный CRT (Amber CRT)',
     theme: {
-      id: 'emerald-abyss',
-      name: 'Forest Pine',
-      accentColor: '#276749',
-      actionColor: '#7eb297',
-      appBgColor: '#080e0b',
-      appSurfaceColor: '#0f1713',
-      bubbleUserBg: '#16261e',
-      bubbleBotBg: '#101714',
-      bubbleRadius: 16,
-      bubbleOpacity: 0.92,
+      id: 'amber-crt',
+      name: 'Amber CRT',
+      accentColor: '#e6a957',
+      actionColor: '#c49556',
+      appBgColor: '#0d0b08',
+      appSurfaceColor: '#16120d',
+      bubbleUserBg: '#1f1911',
+      bubbleBotBg: '#14100b',
+      bubbleRadius: 0,
+      bubbleOpacity: 0.96,
       fontSize: 15,
-      backgroundTint: 0.75,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
+      backgroundTint: 0.84,
+      fontFamily: 'mono',
+      usePixelUiFont: true,
       lineHeight: 'relaxed',
     },
   },
   {
-    id: 'crimson-noir',
-    name: 'Oxblood Ink (Бордовый бархат)',
+    id: 'phosphor-green',
+    name: 'Фосфорный CRT (Phosphor CRT)',
     theme: {
-      id: 'crimson-noir',
-      name: 'Oxblood Ink',
-      accentColor: '#7f2d3e',
-      actionColor: '#c98895',
-      appBgColor: '#0d090b',
-      appSurfaceColor: '#161013',
-      bubbleUserBg: '#27151a',
-      bubbleBotBg: '#151012',
-      bubbleRadius: 16,
-      bubbleOpacity: 0.92,
+      id: 'phosphor-green',
+      name: 'Phosphor CRT',
+      accentColor: '#86d993',
+      actionColor: '#69ad74',
+      appBgColor: '#070c08',
+      appSurfaceColor: '#0d150f',
+      bubbleUserBg: '#132016',
+      bubbleBotBg: '#0b120d',
+      bubbleRadius: 0,
+      bubbleOpacity: 0.96,
       fontSize: 15,
-      backgroundTint: 0.78,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
-      lineHeight: 'relaxed',
-    },
-  },
-  {
-    id: 'amber-sunset',
-    name: 'Warm Umber (Тёплая охра)',
-    theme: {
-      id: 'amber-sunset',
-      name: 'Warm Umber',
-      accentColor: '#855326',
-      actionColor: '#cfa679',
-      appBgColor: '#0d0b09',
-      appSurfaceColor: '#16130f',
-      bubbleUserBg: '#261d15',
-      bubbleBotBg: '#161310',
-      bubbleRadius: 16,
-      bubbleOpacity: 0.92,
-      fontSize: 15,
-      backgroundTint: 0.75,
-      fontFamily: 'sans',
-      usePixelUiFont: false,
+      backgroundTint: 0.84,
+      fontFamily: 'mono',
+      usePixelUiFont: true,
       lineHeight: 'relaxed',
     },
   },
 ];
 
+export const DEFAULT_THEME: ThemeConfig = APP_THEMES[0].theme;
+
+const LEGACY_THEME_MAP: Record<string, string> = {
+  'editorial-noir': 'pixel-monochrome',
+  'oled-obsidian': 'pixel-monochrome',
+  'oled-black': 'pixel-monochrome',
+  graphite: 'pixel-monochrome',
+  'violet-dark': 'pixel-monochrome',
+  'cyberpunk-neon': 'pixel-monochrome',
+  'studio-instrument': 'graphite-pixel',
+  'sapphire-ocean': 'graphite-pixel',
+  'warm-archival': 'amber-crt',
+  'amber-sunset': 'amber-crt',
+  'crimson-noir': 'amber-crt',
+  'emerald-abyss': 'phosphor-green',
+};
+
 export async function initDatabaseDefaults() {
-  // Upgrade legacy neon/violet defaults and sync updated matte color palettes
-  // while keeping custom color overrides and all user typography preferences intact.
+  // Upgrade legacy preset IDs onto readable mono + pixel UI geometry while keeping custom user themes intact.
   const existing = await db.settings.get('default');
-  if (existing && existing.themeMigration !== 'matte-ui-v2') {
-    const curId = existing.theme?.id;
-    const isRemovedNeon = curId === 'violet-dark' || curId === 'cyberpunk-neon';
-    const matchingPreset = APP_THEMES.find((p) => p.id === curId)?.theme;
-    const nextPalette = isRemovedNeon ? DEFAULT_THEME : matchingPreset;
-    const migratedTheme = nextPalette
+  if (existing && existing.themeMigration !== 'pixel-monochrome-v5') {
+    const curId = existing.theme?.id || '';
+    const mappedId = LEGACY_THEME_MAP[curId] || curId;
+    const matchingPreset = APP_THEMES.find((p) => p.id === mappedId)?.theme;
+    const migratedTheme = matchingPreset
       ? {
-          ...nextPalette,
-          bubbleRadius: existing.theme?.bubbleRadius ?? nextPalette.bubbleRadius,
-          bubbleOpacity: existing.theme?.bubbleOpacity ?? nextPalette.bubbleOpacity,
-          fontSize: existing.theme?.fontSize ?? nextPalette.fontSize,
-          backgroundTint: existing.theme?.backgroundTint ?? nextPalette.backgroundTint,
-          fontFamily: existing.theme?.fontFamily ?? nextPalette.fontFamily,
-          usePixelUiFont: existing.theme?.usePixelUiFont ?? false,
-          lineHeight: existing.theme?.lineHeight ?? nextPalette.lineHeight,
+          ...matchingPreset,
+          fontSize: existing.theme?.fontSize ?? matchingPreset.fontSize,
+          backgroundTint: existing.theme?.backgroundTint ?? matchingPreset.backgroundTint,
+          lineHeight: existing.theme?.lineHeight ?? matchingPreset.lineHeight,
         }
       : existing.theme;
 
     await db.settings.update('default', {
-      themeMigration: 'matte-ui-v2',
+      themeMigration: 'pixel-monochrome-v5',
+      autoCheckUpdates: existing.autoCheckUpdates ?? true,
       ...(migratedTheme ? { theme: migratedTheme } : {}),
     });
     if (migratedTheme) {
@@ -344,7 +296,8 @@ export async function initDatabaseDefaults() {
       sceneAspectRatio: 'portrait',
       textStyleId: 'immersive',
       theme: DEFAULT_THEME,
-      themeMigration: 'matte-ui-v2',
+      themeMigration: 'pixel-monochrome-v5',
+      autoCheckUpdates: true,
       contextWindowSize: 20,
       customSystemPrompt: '',
       customSystemPromptMode: 'augment',

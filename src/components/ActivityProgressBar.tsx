@@ -19,17 +19,17 @@ export interface ActivityProgressBarProps {
 }
 
 const ACCENT_FILL: Record<NonNullable<ActivityProgressBarProps['accent']>, string> = {
-  emerald: 'bg-emerald-500/85',
-  violet: 'bg-violet-500/85',
-  amber: 'bg-amber-500/85',
-  slate: 'bg-slate-400/85',
+  emerald: 'theme-accent-bg',
+  violet: 'theme-accent-bg',
+  amber: 'theme-accent-bg',
+  slate: 'theme-accent-bg',
 };
 
 const ACCENT_SPIN: Record<NonNullable<ActivityProgressBarProps['accent']>, string> = {
-  emerald: 'text-emerald-400',
-  violet: 'text-violet-400',
-  amber: 'text-amber-400',
-  slate: 'text-slate-300',
+  emerald: 'theme-accent-text',
+  violet: 'theme-accent-text',
+  amber: 'theme-accent-text',
+  slate: 'theme-accent-text',
 };
 
 export const ActivityProgressBar: React.FC<ActivityProgressBarProps> = ({
@@ -104,14 +104,14 @@ export const ActivityProgressBar: React.FC<ActivityProgressBarProps> = ({
         </div>
       </div>
 
-      <div className="w-full h-1.5 rounded-full bg-silk-900 border border-silk-800/80 overflow-hidden">
+      <div className="w-full h-1.5 bg-silk-900 border border-white/20 overflow-hidden">
         {clampedPct !== null ? (
           <div
-            className={`h-full rounded-full ${fillClass} progress-sheen transition-all duration-300`}
+            className={`h-full ${fillClass} transition-[width] duration-300`}
             style={{ width: `${clampedPct}%` }}
           />
         ) : (
-          <div className={`h-full rounded-full ${fillClass} progress-indeterminate-bar`} />
+          <div className={`h-full ${fillClass} progress-indeterminate-bar`} />
         )}
       </div>
 

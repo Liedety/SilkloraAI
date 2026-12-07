@@ -65,6 +65,69 @@ def _get_json(path: str, params: Optional[List] = None, timeout: int = 15):
     return res.json()
 
 
+_YAML_FRONTMATTER_RE = re.compile(r"^\s*---\r?\n.*?\r?\n---\r?\n?", re.DOTALL)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_MD_BADGE_LINK_RE = re.compile(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)")
+_MD_BADGE_IMG_RE = re.compile(
+    r"!\[[^\]]*\]\([^)]*(?:shields\.io|badgen\.net|badge|huggingface\.co/datasets/huggingface/badges)[^)]*\)",
+    re.IGNORECASE,
+)
+_HTML_TAG_RE = re.compile(r"<(?:br\s*/?|/?(?:div|p|span|center|picture|source|img|details|summary|table|thead|tbody|tr|th|td|a|h[1-6]|ul|ol|li|strong|em|b|i|code|pre))[^>]*>", re.IGNORECASE)
+_LANG_CODE_ALLOWLIST = frozenset({
+    "en", "ru", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "pl", "uk",
+    "tr", "ar", "hi", "nl", "sv", "cs", "vi", "th", "id", "multilingual",
+})
+
+
+def _get_text(path: str, timeout: int = 4) -> str:
+    try:
+        res = requests.get(f"{HF_URL}{path}", headers=_headers(), timeout=timeout)
+    except requests.RequestException:
+        return ""
+    if not res.ok:
+        return ""
+    return res.text or ""
+
+
+def _clean_readme(raw: str, max_chars: int = 3600) -> str:
+    """Strip YAML frontmatter, badge clutter, and HTML layout tags for safe markdown rendering."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    text = _YAML_FRONTMATTER_RE.sub("", text, count=1)
+    text = _HTML_COMMENT_RE.sub("", text)
+    text = _MD_BADGE_LINK_RE.sub("", text)
+    text = _MD_BADGE_IMG_RE.sub("", text)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = _HTML_TAG_RE.sub("", text)
+    lines = [line.rstrip() for line in text.splitlines()]
+    text = "\n".join(lines)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) > max_chars:
+        cut = text[:max_chars].rsplit("\n", 1)[0].strip()
+        if len(cut) < max_chars // 2:
+            cut = text[:max_chars].rsplit(" ", 1)[0].strip()
+        text = f"{cut}\n\n..."
+    return text
+
+
+def fetch_readme_excerpt(repo_id: str) -> str:
+    """Fetch and cache a clean markdown excerpt of a Hugging Face repository README."""
+    key = f"readme:{repo_id}"
+    now = time.time()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_TTL_SEC:
+            return hit[1]
+    raw = _get_text(f"/{repo_id}/raw/main/README.md", timeout=4)
+    if not raw:
+        raw = _get_text(f"/{repo_id}/resolve/main/README.md", timeout=4)
+    cleaned = _clean_readme(raw)
+    with _cache_lock:
+        _cache[key] = (now, cleaned)
+    return cleaned
+
+
 def parse_repo_id(raw: str) -> str:
     value = (raw or "").strip()
     value = re.sub(r"^https?://(www\.)?huggingface\.co/", "", value)
@@ -120,15 +183,73 @@ def local_name(repo_id: str, filename: str) -> str:
     return f"{re.sub(r'(?i)[-_.]?gguf$', '', repo_name)}-{base}"
 
 
+def _extract_languages(card: Dict[str, Any], tags: List[str]) -> List[str]:
+    langs: List[str] = []
+    seen = set()
+    raw_lang = card.get("language")
+    items = raw_lang if isinstance(raw_lang, list) else ([raw_lang] if isinstance(raw_lang, str) else [])
+    for entry in items:
+        code = str(entry).strip().lower()
+        if code and len(code) <= 16 and code not in seen:
+            seen.add(code)
+            langs.append(code)
+    for tag in tags:
+        if tag in _LANG_CODE_ALLOWLIST and tag not in seen:
+            seen.add(tag)
+            langs.append(tag)
+    return langs[:4]
+
+
+def _extract_license(card: Dict[str, Any], tags: List[str]) -> str:
+    raw_lic = card.get("license")
+    if isinstance(raw_lic, list) and raw_lic:
+        val = str(raw_lic[0]).strip()
+        if val:
+            return val
+    elif isinstance(raw_lic, str) and raw_lic.strip():
+        return raw_lic.strip()
+    fallback = ""
+    for tag in tags:
+        if tag.startswith("license:"):
+            val = tag.split(":", 1)[1].strip()
+            if val and val != "other":
+                return val
+            if val:
+                fallback = val
+    return fallback
+
+
+def _extract_base_model(card: Dict[str, Any], tags: List[str]) -> str:
+    raw_base = card.get("base_model")
+    if isinstance(raw_base, list) and raw_base:
+        val = str(raw_base[0]).strip()
+        if val:
+            return val
+    elif isinstance(raw_base, str) and raw_base.strip():
+        return raw_base.strip()
+    for tag in tags:
+        if tag.startswith("base_model:"):
+            val = tag.split(":", 1)[1].strip()
+            for prefix in ("quantized:", "finetune:", "adapter:", "merge:"):
+                if val.startswith(prefix):
+                    val = val[len(prefix):]
+            if val:
+                return val
+    return ""
+
+
 def _candidate(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     repo_id = item.get("id") or item.get("modelId")
     if not repo_id:
         return None
     gguf = item.get("gguf") or {}
     total = gguf.get("total") or 0
+    author = repo_id.split("/")[0] if "/" in repo_id else ""
+    tags = [str(t).lower() for t in (item.get("tags") or []) if isinstance(t, str)]
+    card = item.get("cardData") if isinstance(item.get("cardData"), dict) else {}
     return {
         "repo_id": repo_id,
-        "author": repo_id.split("/")[0] if "/" in repo_id else "",
+        "author": author,
         "name": repo_id.split("/")[-1],
         "downloads": item.get("downloads", 0) or 0,
         "likes": item.get("likes", 0) or 0,
@@ -136,19 +257,33 @@ def _candidate(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "arch": gguf.get("architecture") or "",
         "ctx_train": gguf.get("context_length") or 0,
         "pipeline": item.get("pipeline_tag") or "",
-        "tags": [str(t).lower() for t in (item.get("tags") or []) if isinstance(t, str)],
+        "tags": tags,
+        "last_modified": item.get("lastModified") or card.get("last_modified") or "",
+        "license": _extract_license(card, tags),
+        "languages": _extract_languages(card, tags),
+        "base_model": _extract_base_model(card, tags),
+        "author_url": f"{HF_URL}/{author}" if author else "",
+        "repo_url": f"{HF_URL}/{repo_id}",
     }
 
 
-def _list_repos(filters: List[str], search: str = "", pipeline: str = "", limit: int = 100) -> List[Dict[str, Any]]:
+def _list_repos(
+    filters: List[str],
+    search: str = "",
+    pipeline: str = "",
+    limit: int = 100,
+    author: str = "",
+) -> List[Dict[str, Any]]:
     params: List = [("filter", f) for f in filters]
     params += [("sort", "downloads"), ("direction", "-1"), ("limit", str(limit))]
-    for field in ("gguf", "downloads", "likes", "pipeline_tag", "tags"):
+    for field in ("gguf", "downloads", "likes", "pipeline_tag", "tags", "lastModified", "cardData"):
         params.append(("expand[]", field))
     if search:
         params.append(("search", search))
     if pipeline:
         params.append(("pipeline_tag", pipeline))
+    if author:
+        params.append(("author", author))
     items = _get_json("/api/models", params=params)
     out = []
     for item in items:
@@ -568,6 +703,8 @@ def inspect_repo(
             ("expand[]", "likes"),
             ("expand[]", "pipeline_tag"),
             ("expand[]", "tags"),
+            ("expand[]", "lastModified"),
+            ("expand[]", "cardData"),
         ],
     )
     cand = _candidate(info) or {"repo_id": repo_id}
@@ -671,10 +808,17 @@ def inspect_repo(
             except StoreError:
                 sugg = []
         cand["suggestions"] = sugg[:10]
+    cand["readme_markdown"] = fetch_readme_excerpt(repo_id)
     return cand
 
 
-def search(query: str, kind: str, arch_check: Callable[[str], Optional[bool]]) -> List[Dict[str, Any]]:
+def search(
+    query: str,
+    kind: str,
+    arch_check: Callable[[str], Optional[bool]],
+    author: str = "",
+) -> List[Dict[str, Any]]:
+    author_clean = (author or "").strip().lstrip("@")
     if kind == "image":
         pools: List[Dict[str, Any]] = []
         seen = set()
@@ -689,7 +833,7 @@ def search(query: str, kind: str, arch_check: Callable[[str], Optional[bool]]) -
         first_err: Optional[StoreError] = None
         for filters, pipeline, lim in queries:
             try:
-                batch = _list_repos(filters, search=query, pipeline=pipeline, limit=lim)
+                batch = _list_repos(filters, search=query, pipeline=pipeline, limit=lim, author=author_clean)
             except StoreError as exc:
                 if first_err is None:
                     first_err = exc
@@ -724,7 +868,7 @@ def search(query: str, kind: str, arch_check: Callable[[str], Optional[bool]]) -
         return pools[:30]
 
     pipeline = "image-text-to-text" if kind == "vision" else ""
-    results = _list_repos(["gguf"], search=query, pipeline=pipeline, limit=30)
+    results = _list_repos(["gguf"], search=query, pipeline=pipeline, limit=30, author=author_clean)
     for r in results:
         r["arch_supported"] = arch_check(r["arch"])
     return results

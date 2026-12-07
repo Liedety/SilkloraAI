@@ -39,9 +39,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'открытая вражда, жесткое недоверие и неприязнь'
         : 'bitter enmity, deep distrust, and open hostility',
-      textColor: 'text-rose-400',
-      barColor: '#e11d48',
-      badgeClass: 'bg-rose-950/60 border-rose-700/50 text-rose-300',
+      textColor: 'text-[#e57373]',
+      barColor: '#d9534f',
+      badgeClass: 'bg-[#1a0b0b] border-[#d9534f]/60 text-[#e57373]',
     };
   }
 
@@ -55,9 +55,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'явная неприязнь, колкость и напряженный конфликт'
         : 'sharp resentment, friction, and defensive hostility',
-      textColor: 'text-orange-400',
-      barColor: '#ea580c',
-      badgeClass: 'bg-orange-950/50 border-orange-700/50 text-orange-300',
+      textColor: 'text-[#e57373]',
+      barColor: '#b91c1c',
+      badgeClass: 'bg-[#1a0b0b] border-[#b91c1c]/60 text-[#e5a3a3]',
     };
   }
 
@@ -71,9 +71,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'холодность, настороженность и сдержанная дистанция'
         : 'guarded, skeptical, and emotionally distant',
-      textColor: 'text-amber-300',
-      barColor: '#d97706',
-      badgeClass: 'bg-amber-950/40 border-amber-700/40 text-amber-200',
+      textColor: 'text-silk-300',
+      barColor: '#737373',
+      badgeClass: 'bg-silk-900 border-white/20 text-silk-300',
     };
   }
 
@@ -87,9 +87,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'ровно, нейтрально, без преждевременной близости'
         : 'even-toned, observant, neutral acquaintance',
-      textColor: 'text-slate-300',
-      barColor: '#71717a',
-      badgeClass: 'bg-silk-800 border-silk-700 text-slate-300',
+      textColor: 'text-silk-300',
+      barColor: '#a3a3a3',
+      badgeClass: 'bg-silk-850 border-white/25 text-silk-200',
     };
   }
 
@@ -103,9 +103,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'теплая симпатия, живой интерес и растущее расположение'
         : 'warm rapport, genuine curiosity, and growing fondness',
-      textColor: 'text-emerald-400',
-      barColor: '#10b981',
-      badgeClass: 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300',
+      textColor: 'theme-accent-text',
+      barColor: 'var(--theme-accent-light, #ffffff)',
+      badgeClass: 'bg-silk-850 border-white/35 text-[#ededee]',
     };
   }
 
@@ -119,9 +119,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
       promptTone: ru
         ? 'крепкое доверие, душевная близость и искренняя привязанность'
         : 'strong trust, emotional closeness, and genuine affection',
-      textColor: 'text-sky-300',
-      barColor: '#0ea5e9',
-      badgeClass: 'bg-sky-950/40 border-sky-700/40 text-sky-300',
+      textColor: 'theme-accent-text',
+      barColor: 'var(--theme-accent, #ffffff)',
+      badgeClass: 'bg-silk-800 border-white/45 text-[#ededee]',
     };
   }
 
@@ -134,9 +134,9 @@ export function getRelationshipStage(rawScore: number, language: Language = 'en'
     promptTone: ru
       ? 'глубокая привязанность, полное доверие и особая личная связь'
       : 'profound intimacy, unconditional trust, and deep devotion',
-    textColor: 'text-violet-300',
-    barColor: '#8b5cf6',
-    badgeClass: 'bg-violet-950/40 border-violet-600/40 text-violet-200',
+    textColor: 'theme-accent-text',
+    barColor: 'var(--theme-accent, #ffffff)',
+    badgeClass: 'theme-accent-bg border-white/40 text-[var(--theme-on-accent)]',
   };
 }
 
