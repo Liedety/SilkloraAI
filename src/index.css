@@ -3,24 +3,30 @@
 @tailwind utilities;
 
 :root {
-  --theme-accent: #52525b;
-  --theme-accent-rgb: 82, 82, 91;
-  --theme-accent-hover: #3f3f46;
-  --theme-accent-hover-rgb: 63, 63, 70;
-  --theme-accent-light: #a1a1aa;
-  --theme-accent-light-rgb: 161, 161, 170;
-  --theme-action: #a1a1aa;
-  --theme-action-rgb: 161, 161, 170;
-  --app-bg: #09090b;
-  --app-bg-rgb: 9, 9, 11;
-  --app-surface: #111114;
-  --app-surface-rgb: 17, 17, 20;
-  --app-surface-elevated: #18181c;
-  --app-surface-elevated-rgb: 24, 24, 28;
-  --app-border: #24242a;
-  --app-border-rgb: 36, 36, 42;
-  --app-border-subtle: #32323a;
-  --app-border-subtle-rgb: 50, 50, 58;
+  --theme-accent: #ffffff;
+  --theme-accent-rgb: 255, 255, 255;
+  --theme-on-accent: #000000;
+  --theme-accent-hover: #dbdbdb;
+  --theme-accent-hover-rgb: 219, 219, 219;
+  --theme-accent-light: #ffffff;
+  --theme-accent-light-rgb: 255, 255, 255;
+  --theme-action: #a3a3a3;
+  --theme-action-rgb: 163, 163, 163;
+  --app-bg: #000000;
+  --app-bg-rgb: 0, 0, 0;
+  --app-surface: #0a0a0a;
+  --app-surface-rgb: 10, 10, 10;
+  --app-surface-elevated: #141414;
+  --app-surface-elevated-rgb: 20, 20, 20;
+  --app-border: #262626;
+  --app-border-rgb: 38, 38, 38;
+  --app-border-subtle: #404040;
+  --app-border-subtle-rgb: 64, 64, 64;
+  --app-hairline: rgba(255, 255, 255, 0.14);
+  --text-primary: #ffffff;
+  --text-secondary: #a3a3a3;
+  --text-muted: #737373;
+  --app-font: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Roboto Mono', monospace;
 }
 
 @layer utilities {
@@ -38,36 +44,46 @@
     scrollbar-width: none;
   }
   .theme-accent-bg {
-    background-color: var(--theme-accent, #52525b);
+    background-color: var(--theme-accent, #ffffff);
   }
   .theme-accent-text {
-    color: var(--theme-accent-light, #a1a1aa);
+    color: var(--theme-accent-light, #ffffff);
   }
   .theme-accent-border {
-    border-color: var(--theme-accent, #52525b);
+    border-color: var(--theme-accent, #ffffff);
   }
   .app-bg {
-    background-color: var(--app-bg, #09090b);
+    background-color: var(--app-bg, #000000);
   }
   .app-surface {
-    background-color: var(--app-surface, #111114);
+    background-color: var(--app-surface, #0a0a0a);
+  }
+  .btn-primary {
+    background-color: var(--theme-accent, #ffffff);
+    color: var(--theme-on-accent, #000000);
+    border: 1px solid var(--theme-accent, #ffffff);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: var(--theme-accent-hover, #dbdbdb);
+  }
+  .hairline-border {
+    border-color: var(--app-hairline, rgba(255, 255, 255, 0.14));
+  }
+  .pixel-logo {
+    image-rendering: pixelated;
   }
 }
 
 html, body {
   margin: 0;
   padding: 0;
-  background-color: var(--app-bg, #09090b);
-  color: #f4f4f5;
+  background-color: var(--app-bg, #000000);
+  color: var(--text-primary, #ffffff);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   touch-action: manipulation;
-}
-
-/* One font setting drives the whole app: interface and chat share --app-font */
-:root {
-  --app-font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 html,
@@ -79,15 +95,70 @@ select {
   font-family: var(--app-font);
 }
 
+:root[data-pixel-ui='true'] .rounded,
+:root[data-pixel-ui='true'] .rounded-sm,
+:root[data-pixel-ui='true'] .rounded-md,
+:root[data-pixel-ui='true'] .rounded-lg,
+:root[data-pixel-ui='true'] .rounded-xl,
+:root[data-pixel-ui='true'] .rounded-2xl,
+:root[data-pixel-ui='true'] .rounded-3xl,
+:root[data-pixel-ui='true'] .rounded-full {
+  border-radius: 0px;
+}
+
+:root[data-pixel-ui='true'] svg {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+:root[data-pixel-ui='true'] .btn-primary {
+  box-shadow: 2px 2px 0 rgba(var(--theme-accent-rgb, 255, 255, 255), 0.34);
+}
+
+:root[data-pixel-ui='true'] .btn-primary:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(var(--theme-accent-rgb, 255, 255, 255), 0.34);
+}
+
 :root[data-font='pixel'] {
   font-synthesis: none;
   font-kerning: normal;
 }
 
+:root[data-font='pixel'] body,
+:root[data-font='pixel'] button,
+:root[data-font='pixel'] input,
+:root[data-font='pixel'] textarea,
+:root[data-font='pixel'] select,
+:root[data-font='pixel'] span,
+:root[data-font='pixel'] p,
+:root[data-font='pixel'] h1,
+:root[data-font='pixel'] h2,
+:root[data-font='pixel'] h3,
+:root[data-font='pixel'] div {
+  font-weight: 400 !important;
+  font-synthesis: none;
+  letter-spacing: 0.03em;
+}
+
 :root[data-font='pixel'] body {
-  letter-spacing: 0.01em;
-  word-spacing: normal;
+  word-spacing: 0.04em;
   text-rendering: geometricPrecision;
+}
+
+:root[data-font='pixel'] .text-\[10px\] {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+:root[data-font='pixel'] .text-\[11px\] {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+:root[data-font='pixel'] .text-xs {
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 /* Custom scrollbars */
@@ -97,33 +168,22 @@ select {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(24, 24, 27, 0.45);
+  background: rgba(10, 10, 10, 0.85);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(var(--theme-accent-rgb, 82, 82, 91), 0.5);
-  border-radius: 4px;
+  background: rgba(var(--theme-accent-rgb, 255, 255, 255), 0.38);
+  border-radius: 0px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(var(--theme-accent-rgb, 82, 82, 91), 0.75);
+  background: rgba(var(--theme-accent-rgb, 255, 255, 255), 0.68);
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -131,11 +191,7 @@ select {
   }
 }
 
-.animate-fade-in {
-  animation: fadeIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes viewIn {
+@keyframes slideUp {
   from {
     opacity: 0;
     transform: translateY(8px);
@@ -146,10 +202,25 @@ select {
   }
 }
 
+.animate-fade-in {
+  animation: fadeIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes viewIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes chatIn {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(16px);
   }
   to {
     opacity: 1;
@@ -160,7 +231,7 @@ select {
 @keyframes popIn {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.97);
+    transform: translateY(10px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -171,7 +242,7 @@ select {
 @keyframes messageIn {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -180,30 +251,34 @@ select {
 }
 
 .animate-view-in {
-  animation: viewIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-chat-in {
-  animation: chatIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: chatIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-pop-in {
-  animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: popIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-message-in {
-  animation: messageIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: messageIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Smooth color and press feedback for interactive elements */
+/* Uniform transitions with a single ease-out curve */
 button,
 a,
 input,
 select,
 textarea {
   transition-property: color, background-color, border-color, opacity, transform;
-  transition-duration: 0.16s;
-  transition-timing-function: ease-out;
+  transition-duration: 0.15s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 @keyframes progressIndeterminate {
@@ -215,29 +290,9 @@ textarea {
   }
 }
 
-@keyframes progressSheen {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 .progress-indeterminate-bar {
   width: 36%;
-  animation: progressIndeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.progress-sheen {
-  background-image: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.18) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  background-size: 200% 100%;
-  animation: progressSheen 1.8s linear infinite;
+  animation: progressIndeterminate 1.45s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -246,13 +301,11 @@ textarea {
   .animate-pop-in,
   .animate-message-in,
   .animate-fade-in,
-  .progress-indeterminate-bar,
-  .progress-sheen {
+  .progress-indeterminate-bar {
     animation: none !important;
   }
 }
 
 .animate-slide-up {
-  animation: slideUp 0.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideUp 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-

@@ -17,8 +17,7 @@ export const ChatPreviewCard: React.FC<ChatPreviewCardProps> = ({ theme, languag
         return (
           <span
             key={i}
-            className="italic font-normal"
-            style={{ color: theme.actionColor || '#a1a1aa' }}
+            style={{ color: theme.actionColor || '#d2b18d' }}
           >
             {part}
           </span>
@@ -28,31 +27,29 @@ export const ChatPreviewCard: React.FC<ChatPreviewCardProps> = ({ theme, languag
     });
   };
 
-  // The selected font applies to the whole app, so message text simply inherits it
   const fontFamilyStyle = 'inherit';
   const lineHeightStyle = lineHeightNumeric(theme.lineHeight);
 
   return (
     <div
-      className="relative w-full rounded-2xl overflow-hidden border border-silk-700 p-3.5 select-none"
+      className="relative w-full rounded-xl overflow-hidden border hairline-border p-4 select-none"
       style={{
-        backgroundColor: theme.appBgColor || '#09090b',
+        backgroundColor: theme.appBgColor || '#0d0d0f',
       }}
     >
       <div className="flex items-center justify-between mb-3">
-        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-          {isRu ? 'Превью чата' : 'Live Chat Preview'}
+        <span className="text-xs font-medium text-silk-400">
+          {isRu ? 'Превью диалога' : 'Live chat preview'}
         </span>
-        <span className="text-[10px] font-mono text-slate-500">
+        <span className="text-[11px] font-mono text-silk-500 tabular-nums">
           {theme.fontSize}px · {theme.bubbleRadius}px
         </span>
       </div>
 
       <div className="space-y-2.5" style={{ fontSize: `${theme.fontSize}px`, fontFamily: fontFamilyStyle }}>
-        {/* User Message */}
         <div className="flex justify-end">
           <div
-            className="max-w-[85%] px-3.5 py-2.5 text-slate-100 border border-white/10"
+            className="max-w-[85%] px-3.5 py-2.5 text-[#ededee] border border-white/10"
             style={{
               backgroundColor: hexToRgba(theme.bubbleUserBg, theme.bubbleOpacity),
               borderRadius: `${theme.bubbleRadius}px`,
@@ -68,22 +65,21 @@ export const ChatPreviewCard: React.FC<ChatPreviewCardProps> = ({ theme, languag
           </div>
         </div>
 
-        {/* Bot Message */}
         <div className="flex justify-start">
           <div
-            className="max-w-[85%] px-3.5 py-2.5 text-slate-100 border border-white/10"
+            className="max-w-[85%] px-3.5 py-2.5 text-[#ededee] border border-white/10"
             style={{
               backgroundColor: hexToRgba(theme.bubbleBotBg, theme.bubbleOpacity),
               borderRadius: `${theme.bubbleRadius}px`,
             }}
           >
-            <div className="text-[10px] font-semibold mb-1" style={{ color: theme.actionColor || '#a1a1aa' }}>
+            <div className="text-[11px] font-medium mb-1" style={{ color: theme.actionColor || '#d2b18d' }}>
               {isRu ? 'Эвелин' : 'Evelyn'}
             </div>
             <p style={{ lineHeight: lineHeightStyle }}>
               {formatText(
                 isRu
-                  ? '*Отступает в сторону и гасит фонарь.* Относительно. Входи быстрее, пока дождь не усилился.'
+                  ? '*Отступает в сторону и прикручивает фитиль лампы.* Относительно. Входи, пока дождь не усилился.'
                   : '*Steps back and dims the lantern.* Safe enough. Come in before the rain picks up.'
               )}
             </p>

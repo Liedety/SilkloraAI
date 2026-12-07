@@ -16,12 +16,17 @@
         recLoading: false,
         recError: "",
         searchQuery: "",
+        searchAuthor: "",
         searchResults: null,
         searching: false,
         inspect: null,
+        inspectLoading: false,
         installed: null,
         imageLibrary: null,
         settings: null,
+        updateInfo: null,
+        updateChecking: false,
+        updateError: "",
         assistantCfg: null,
         assistantResult: null,
         assistantQuery: "",
@@ -44,16 +49,18 @@
     };
 
     const ICONS = {
-        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg>',
-        alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"><path d="M12 8v5"/><path d="M12 17h.01"/></svg>',
-        dots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg>',
-        copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
-        download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>',
-        play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 4l14 8-14 8z"/></svg>',
-        trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>',
-        refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>',
-        search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
-        send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="miter" stroke-linecap="square"><path d="M20 6 9 17l-5-5"/></svg>',
+        alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="miter" stroke-linecap="square"><path d="M12 8v5"/><path d="M12 17h.01"/></svg>',
+        dots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg>',
+        copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><rect x="9" y="9" width="12" height="12"/><path d="M5 15V5h10"/></svg>',
+        download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>',
+        play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M6 4l14 8-14 8z"/></svg>',
+        trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>',
+        refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>',
+        search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><rect x="4" y="4" width="13" height="13"/><path d="m21 21-4-4"/></svg>',
+        send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M22 2 11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>',
+        close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+        external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v8H3V6h8"/></svg>',
     };
 
     const SEARCH_PRESETS = {
@@ -111,6 +118,108 @@
         const m = Math.floor(sec / 60);
         if (m < 60) return m + (state.lang === "ru" ? " мин" : " min");
         return Math.floor(m / 60) + (state.lang === "ru" ? " ч " : " h ") + (m % 60) + (state.lang === "ru" ? " мин" : " min");
+    }
+
+    function fmtShortDate(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return String(iso).slice(0, 10);
+        try {
+            return d.toLocaleDateString(state.lang === "ru" ? "ru-RU" : "en-US", {
+                year: "numeric", month: "short", day: "numeric",
+            });
+        } catch (e) {
+            return String(iso).slice(0, 10);
+        }
+    }
+
+    function authorInitials(author) {
+        const clean = String(author || "").replace(/[^a-zA-Z0-9]/g, "");
+        return (clean.slice(0, 2) || "?").toUpperCase();
+    }
+
+    function authorTintStyle() {
+        return "background:#141414;color:#ffffff;border-color:#404040;";
+    }
+
+    function authorRowHtml(author) {
+        if (!author) return "";
+        return '<div class="author-row">' +
+            '<span class="author-avatar" style="' + authorTintStyle(author) + '">' + esc(authorInitials(author)) + "</span>" +
+            '<button type="button" class="author-chip" data-author="' + esc(author) + '" title="' + esc(t("filterByAuthor")) + '">' + esc(author) + "</button>" +
+            "</div>";
+    }
+
+    function inlineMd(escapedLine) {
+        let out = escapedLine;
+        out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) =>
+            '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + "</a>"
+        );
+        out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+        out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        return out;
+    }
+
+    function renderSafeMarkdown(md) {
+        const raw = String(md || "").replace(/\r\n/g, "\n").trim();
+        if (!raw) return "";
+        const blocks = [];
+        const lines = raw.split("\n");
+        let i = 0;
+        while (i < lines.length) {
+            const line = lines[i];
+            if (line.trim().startsWith("```")) {
+                const codeLines = [];
+                i += 1;
+                while (i < lines.length && !lines[i].trim().startsWith("```")) {
+                    codeLines.push(lines[i]);
+                    i += 1;
+                }
+                i += 1;
+                blocks.push("<pre>" + esc(codeLines.join("\n")) + "</pre>");
+                continue;
+            }
+            if (!line.trim()) { i += 1; continue; }
+            const h = line.match(/^(#{1,4})\s+(.+)$/);
+            if (h) {
+                const lvl = Math.min(4, h[1].length);
+                blocks.push("<h" + lvl + ">" + inlineMd(esc(h[2])) + "</h" + lvl + ">");
+                i += 1;
+                continue;
+            }
+            if (/^\s*[-*]\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+                    items.push("<li>" + inlineMd(esc(lines[i].replace(/^\s*[-*]\s+/, ""))) + "</li>");
+                    i += 1;
+                }
+                blocks.push("<ul>" + items.join("") + "</ul>");
+                continue;
+            }
+            if (/^\s*>\s?/.test(line)) {
+                const qLines = [];
+                while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                    qLines.push(inlineMd(esc(lines[i].replace(/^\s*>\s?/, ""))));
+                    i += 1;
+                }
+                blocks.push("<blockquote>" + qLines.join("<br>") + "</blockquote>");
+                continue;
+            }
+            const pLines = [];
+            while (
+                i < lines.length &&
+                lines[i].trim() &&
+                !lines[i].trim().startsWith("```") &&
+                !/^#{1,4}\s+/.test(lines[i]) &&
+                !/^\s*[-*]\s+/.test(lines[i]) &&
+                !/^\s*>\s?/.test(lines[i])
+            ) {
+                pLines.push(inlineMd(esc(lines[i])));
+                i += 1;
+            }
+            if (pLines.length) blocks.push("<p>" + pLines.join("<br>") + "</p>");
+        }
+        return blocks.join("");
     }
 
     function taskProgressHtml(opts) {
@@ -357,10 +466,34 @@
         } else {
             text.textContent = t("pillNoModel");
         }
+        updateSidebarMeta();
+    }
+
+    function updateSidebarMeta() {
+        const s = state.status;
+        const verEl = $("#sidebarVer");
+        if (verEl && s && s.version) verEl.textContent = "v" + s.version;
+        const dotEl = $("#navUpdateDot");
+        if (dotEl) dotEl.hidden = !Boolean(state.updateInfo && state.updateInfo.has_update);
+        const hwEl = $("#sidebarHwSummary");
+        if (hwEl) {
+            const hw = state.hw;
+            if (hw) {
+                hwEl.hidden = false;
+                const title = (hw.gpu && hw.gpu.has_gpu) ? hw.gpu.name : t("gpuNone");
+                const sub = (hw.gpu && hw.gpu.has_gpu)
+                    ? t("vramValue", { t: fmtGb(hw.gpu.vram_total), f: fmtGb(hw.gpu.vram_free) }) + " VRAM"
+                    : t("ramValue", { t: fmtGb(hw.ram_total), a: fmtGb(hw.ram_available) }) + " RAM";
+                hwEl.innerHTML = "<strong>" + esc(title) + "</strong><span>" + esc(sub) + "</span>";
+            } else {
+                hwEl.hidden = true;
+            }
+        }
     }
 
     function setView(view) {
         state.view = view;
+        document.body.classList.toggle("inspector-open", view === "models" && Boolean(state.inspect || state.inspectLoading));
         $$(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
         $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
         if (view === "home") { refreshImageLibrary(); updateHome(); }
@@ -433,13 +566,18 @@
     function initHome() {
         $("#view-home").innerHTML =
             '<div class="stack">' +
-            '<div class="card"><div class="card-head"><h2>' + t("quickStart") + '</h2></div><div class="steps" id="homeSteps"><div class="small muted">' + t("loadingData") + '</div></div></div>' +
-            '<div class="grid-2">' +
-            '<div class="card" id="homePhone"><div class="card-head"><h2>' + t("connectTitle") + '</h2></div><div class="small muted">' + t("loadingData") + '</div></div>' +
+            '<div class="status-strip" id="homeStrip"></div>' +
+            '<div class="home-grid">' +
+            '<div class="home-primary">' +
             '<div class="card" id="homeModel"><div class="card-head"><h2>' + t("currentModel") + '</h2></div><div class="small muted">' + t("loadingData") + '</div></div>' +
-            "</div>" +
             '<div class="card" id="homeImageModel"><div class="card-head"><h2>' + t("currentImageModel") + '</h2></div><div class="small muted">' + t("loadingData") + '</div></div>' +
             '<div class="card" id="homeChat"></div>' +
+            "</div>" +
+            '<div class="home-rail">' +
+            '<div class="card"><div class="card-head"><h2>' + t("quickStart") + '</h2></div><div class="steps" id="homeSteps"><div class="small muted">' + t("loadingData") + '</div></div></div>' +
+            '<div class="card" id="homePhone"><div class="card-head"><h2>' + t("connectTitle") + '</h2></div><div class="small muted">' + t("loadingData") + '</div></div>' +
+            "</div>" +
+            "</div>" +
             "</div>";
         renderChatCard();
         state.sig = {};
@@ -521,9 +659,62 @@
             }
         }
 
+        renderStatusStrip(s);
         renderPhoneCard(s);
         renderModelCard(s);
         renderImageModelCard(s);
+        updateSidebarMeta();
+    }
+
+    function renderStatusStrip(s) {
+        const el = $("#homeStrip");
+        if (!el) return;
+        const hw = state.hw;
+        const coord = s.coordinator || {};
+        const imgEng = s.image_engine || {};
+        const activeImg = (s.settings && s.settings.image_model) || imgEng.image_model || "";
+        const adapter = selectedAdapter(s);
+
+        const hwVal = hw ? ((hw.gpu && hw.gpu.has_gpu) ? hw.gpu.name : t("gpuNone")) : t("loadingData");
+        const hwSub = hw ? ((hw.gpu && hw.gpu.has_gpu)
+            ? fmtGb(hw.gpu.vram_total) + " GB VRAM / " + fmtGb(hw.ram_total) + " GB RAM"
+            : fmtGb(hw.ram_total) + " GB RAM") : "";
+
+        let chatVal = t("stripNone");
+        let chatSub = t("pillNoModel");
+        if (s.model.ready) {
+            chatVal = s.model.model;
+            chatSub = s.model.plan ? t("ctxValue", { n: fmtNum(s.model.plan.n_ctx) }) : t("pillReady");
+        } else if (s.model.is_loading) {
+            chatVal = s.model.loading_model || t("pillLoading");
+            chatSub = t("pillLoading");
+        } else if (coord.mode === "image" && coord.saved_llm && coord.saved_llm.model) {
+            chatVal = coord.saved_llm.model;
+            chatSub = t("modeImagePill");
+        }
+
+        const sceneVal = activeImg || t("stripNone");
+        const sceneSub = (imgEng.preferred_backend === "comfyui" || imgEng.preferred_backend === "a1111")
+            ? imgEng.preferred_backend.toUpperCase()
+            : ((imgEng.sdcpp && imgEng.sdcpp.installed) ? (imgEng.sdcpp.backend || "sd-server") : t("compStatusStandby"));
+
+        const phoneVal = s.phone.connected ? t("stripReady") : t("stripWaiting");
+        const phoneSub = adapter ? (adapter.ip + ":" + s.port) : ("127.0.0.1:" + s.port);
+
+        const sig = JSON.stringify([hwVal, hwSub, chatVal, chatSub, sceneVal, sceneSub, phoneVal, phoneSub, state.lang]);
+        if (state.sig.strip === sig) return;
+        state.sig.strip = sig;
+        const cells = [
+            [t("stripHardware"), hwVal, hwSub],
+            [t("stripChatModel"), chatVal, chatSub],
+            [t("stripSceneModel"), sceneVal, sceneSub],
+            [t("stripPhone"), phoneVal, phoneSub],
+        ];
+        el.innerHTML = cells.map((c) =>
+            '<div class="strip-cell"><div class="strip-label">' + esc(c[0]) + '</div>' +
+            '<div class="strip-value" title="' + esc(c[1]) + '">' + esc(c[1]) + '</div>' +
+            '<div class="strip-sub" title="' + esc(c[2]) + '">' + esc(c[2]) + "</div></div>"
+        ).join("");
     }
 
     function selectedAdapter(s) {
@@ -864,7 +1055,16 @@
             '<button class="tab" data-tab="search">' + t("tabSearch") + "</button>" +
             '<button class="tab" data-tab="installed">' + t("tabInstalled") + "</button></div>" +
             '<div id="modelsBody"></div>';
-        $$("#modelsTabs .tab").forEach((b) => { b.onclick = () => { state.modelsTab = b.dataset.tab; enterModels(); }; });
+        $$("#modelsTabs .tab").forEach((b) => {
+            b.onclick = () => {
+                if (state.modelsTab !== b.dataset.tab) {
+                    state.inspect = null;
+                    state.inspectLoading = false;
+                }
+                state.modelsTab = b.dataset.tab;
+                enterModels();
+            };
+        });
     }
 
     function enterModels() {
@@ -885,28 +1085,80 @@
         $$("#modelsBody [data-kind]").forEach((b) => { b.onclick = () => { state.kind = b.dataset.kind; onChange(); }; });
     }
 
+    function catalogSplitHtml(listId, listHtml) {
+        const hasInsp = Boolean(state.inspect || state.inspectLoading);
+        return '<div class="catalog-split' + (hasInsp ? " has-inspector" : "") + '" id="modelsCatalogSplit">' +
+            '<div class="catalog-list" id="' + listId + '">' + listHtml + "</div>" +
+            '<div class="inspector-backdrop" id="inspectorBackdrop"' + (hasInsp ? "" : " hidden") + "></div>" +
+            '<aside class="inspector-drawer" id="modelsInspector"' + (hasInsp ? "" : " hidden") + "></aside>" +
+            "</div>";
+    }
+
+    function closeInspector() {
+        state.inspect = null;
+        state.inspectLoading = false;
+        state.inspectRepoName = "";
+        syncInspectorLayout();
+    }
+
+    function syncInspectorLayout() {
+        const split = $("#modelsCatalogSplit");
+        const back = $("#inspectorBackdrop");
+        const drawer = $("#modelsInspector");
+        const active = Boolean(state.inspect || state.inspectLoading);
+        document.body.classList.toggle("inspector-open", state.view === "models" && active);
+        if (split) split.classList.toggle("has-inspector", active);
+        if (back) {
+            back.hidden = !active;
+            back.onclick = closeInspector;
+        }
+        if (drawer) drawer.hidden = !active;
+        const activeRepo = (state.inspect && state.inspect.repo_id) || (state.inspectLoading ? state.inspectRepoName : "");
+        $$("#modelsBody [data-repo-card]").forEach((card) => {
+            card.classList.toggle("is-selected", Boolean(activeRepo && card.dataset.repoCard === activeRepo));
+        });
+    }
+
+    function bindAuthorFilterButtons(rootSel) {
+        $$(rootSel + " [data-author]").forEach((btn) => {
+            btn.onclick = () => {
+                const author = btn.dataset.author || "";
+                if (!author) return;
+                state.inspect = null;
+                state.inspectLoading = false;
+                state.inspectRepoName = "";
+                state.searchAuthor = author;
+                state.searchQuery = "";
+                state.modelsTab = "search";
+                enterModels();
+                runSearch();
+            };
+        });
+    }
+
     async function renderRecommended(forceRefresh) {
         const body = $("#modelsBody");
         const data = state.rec[state.kind];
 
-        let html = '<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:16px">' + kindChips() +
+        let headHtml = '<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:16px">' + kindChips() +
             '<button class="btn small" id="recRefresh">' + ICONS.refresh + t("refresh") + "</button></div>";
-        html += pcSummaryHtml(data && data.profile);
+        headHtml += pcSummaryHtml(data && data.profile);
 
         if (data && !forceRefresh) {
-            html += recListHtml(data);
-            body.innerHTML = html;
+            body.innerHTML = headHtml + catalogSplitHtml("recResults", recListHtml(data));
             bindRecommended();
+            if (state.inspectLoading) showInspectorLoading();
+            else if (state.inspect) renderInspect();
             return;
         }
 
         if (!state.recStartedAt) state.recStartedAt = Date.now();
-        html += '<div style="margin-top:12px">' + taskProgressHtml({
+        const loadHtml = '<div style="margin-top:12px">' + taskProgressHtml({
             label: t("findingModels"),
             percent: null,
             startedAtMs: state.recStartedAt,
         }) + "</div>";
-        body.innerHTML = html;
+        body.innerHTML = headHtml + catalogSplitHtml("recResults", loadHtml);
         bindRecommended();
 
         if (state.recLoading) return;
@@ -934,9 +1186,13 @@
     }
 
     function bindRecommended() {
-        bindKindChips(() => { state.recStartedAt = 0; renderRecommended(); });
+        bindKindChips(() => { state.recStartedAt = 0; state.inspect = null; state.inspectLoading = false; renderRecommended(); });
         const refresh = $("#recRefresh");
         if (refresh) refresh.onclick = () => { delete state.rec[state.kind]; state.recStartedAt = 0; renderRecommended(true); };
+        bindAuthorFilterButtons("#recResults");
+        $$("#recResults [data-open-repo]").forEach((b) => {
+            b.onclick = () => openRepo(b.dataset.openRepo);
+        });
         $$("#modelsBody [data-dl]").forEach((b) => {
             b.onclick = () => {
                 const item = state.rec[state.kind].items[Number(b.dataset.dl)];
@@ -975,6 +1231,7 @@
                 else loadModel(item.file.local_name, item.projector ? item.projector.local_name : undefined);
             };
         });
+        syncInspectorLayout();
     }
 
     function pcSummaryHtml(profile) {
@@ -988,7 +1245,7 @@
         const advice = state.kind === "image"
             ? ""
             : '<div class="muted small" style="margin-top:4px">' + esc(t("pcAdvice", { n: profile.comfortable_params_b, q: profile.quant, c: fmtNum(profile.target_ctx) })) + "</div>";
-        return '<div class="card" style="margin-bottom:8px"><div class="small muted" style="margin-bottom:4px">' + esc(heading) + "</div><div>" + esc(line) + "</div>" + advice + "</div>";
+        return '<div class="card" style="margin-bottom:12px"><div class="small muted" style="margin-bottom:4px">' + esc(heading) + "</div><div>" + esc(line) + "</div>" + advice + "</div>";
     }
 
     function sdEngineBannerHtml() {
@@ -1006,6 +1263,7 @@
         let html = "";
         if (state.kind === "vision") html += '<div class="note" style="margin-top:12px">' + t("visionNote") + "</div>";
         if (state.kind === "image") html += '<div class="note" style="margin-top:12px">' + t("imageNote") + "</div>" + loraGuideHtml() + sdEngineBannerHtml();
+        const activeRepo = (state.inspect && state.inspect.repo_id) || "";
         ["best", "light", "heavy"].forEach((group) => {
             const entries = data.items.map((item, index) => ({ item, index })).filter((e) => e.item.group === group);
             if (!entries.length) return;
@@ -1014,11 +1272,15 @@
                 const busy = state.status && state.status.model.is_loading;
                 const isImg = state.kind === "image";
                 const compCount = (item.companions || []).length;
-                html += '<div class="model-card"><div class="model-main"><div class="model-name">' + esc(item.name) + '</div><div class="small muted">' + esc(item.author) + "</div>" +
+                const selectedCls = activeRepo && activeRepo === item.repo_id ? " is-selected" : "";
+                html += '<div class="model-card' + selectedCls + '" data-repo-card="' + esc(item.repo_id) + '"><div class="model-main">' +
+                    authorRowHtml(item.author) +
+                    '<div class="model-name">' + esc(item.name) + "</div>" +
                     '<div class="model-meta">' + fitBadge(item.fit) +
                     (item.params_b ? '<span class="badge">' + t("paramsB", { n: item.params_b }) + "</span>" : "") +
                     (item.family ? '<span class="badge">' + esc(item.family) + (item.variant ? " / " + esc(item.variant) : "") + "</span>" : "") +
                     '<span class="badge">' + esc(item.file.quant || item.file.filename.split(".").pop().toUpperCase()) + " - " + fmtBytes(item.total_bytes) + "</span>" +
+                    (item.license ? '<span class="badge">' + esc(item.license) + "</span>" : "") +
                     (item.supports_refs ? '<span class="badge accent">' + t("supportsRefs") + "</span>" : "") +
                     (item.trainable_lora ? '<span class="badge ok">' + t("trainableLoraBadge") + "</span>" : "") +
                     (compCount ? '<span class="badge ok">' + t("companionsIncluded", { n: compCount }) + "</span>" : "") +
@@ -1026,9 +1288,10 @@
                     '<span class="badge">' + t("downloadsCount", { n: fmtNum(item.downloads) }) + "</span>" +
                     (!isImg ? archBadge(item.arch_supported, item.arch) : "") + "</div></div>" +
                     '<div class="model-actions">' +
+                    '<button type="button" class="btn small" data-open-repo="' + esc(item.repo_id) + '">' + t("inspectDetails") + "</button>" +
                     (item.installed
-                        ? '<button class="btn primary" data-load="' + index + '"' + (!isImg && busy ? " disabled" : "") + ">" + ICONS.play + (isImg ? t("selectImageModel") : t("load")) + "</button>"
-                        : '<button class="btn primary" data-dl="' + index + '">' + ICONS.download + (isImg ? t("downloadBundle") : t("downloadAndLoad")) + "</button>") +
+                        ? '<button class="btn primary small" data-load="' + index + '"' + (!isImg && busy ? " disabled" : "") + ">" + ICONS.play + (isImg ? t("selectImageModel") : t("load")) + "</button>"
+                        : '<button class="btn primary small" data-dl="' + index + '">' + ICONS.download + (isImg ? t("downloadBundle") : t("downloadAndLoad")) + "</button>") +
                     "</div></div>";
             });
             html += "</div>";
@@ -1040,19 +1303,42 @@
 
     function renderSearch() {
         const body = $("#modelsBody");
-        if (state.inspect) { renderInspect(); return; }
         const presets = SEARCH_PRESETS[state.kind] || SEARCH_PRESETS.chat;
+        const authorFilterHtml = state.searchAuthor
+            ? '<div class="filter-bar"><span class="filter-pill"><span>' + esc(t("authorFilterLabel")) + ' <strong>' + esc(state.searchAuthor) +
+              '</strong></span><button type="button" id="clearAuthorFilter" title="' + esc(t("authorFilterClear")) + '">&times;</button></div>'
+            : "";
         body.innerHTML =
             '<div class="row" style="margin-bottom:12px">' + kindChips() + "</div>" +
             '<div class="note" style="margin-bottom:14px">' + esc(t("searchGuide")) + "</div>" +
             (state.kind === "image" ? '<div style="margin-bottom:14px">' + loraGuideHtml() + "</div>" : "") +
             '<div class="search-row" style="margin-bottom:12px"><input type="text" id="searchInput" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(state.searchQuery) + '">' +
             '<button class="btn primary" id="searchBtn">' + ICONS.search + t("search") + "</button></div>" +
+            authorFilterHtml +
             '<div class="chips" style="margin-bottom:18px">' +
             presets.map((p, idx) => '<button class="chip" data-spreset="' + idx + '">' + esc(t(p.key)) + "</button>").join("") +
             "</div>" +
-            '<div id="searchResults"></div>';
-        bindKindChips(() => { state.inspect = null; renderSearch(); if (state.searchQuery) runSearch(); });
+            catalogSplitHtml("searchResults", "");
+        bindKindChips(() => {
+            state.inspect = null;
+            state.inspectLoading = false;
+            renderSearch();
+            if (state.searchQuery || state.searchAuthor) runSearch();
+        });
+        const clr = $("#clearAuthorFilter");
+        if (clr) {
+            clr.onclick = () => {
+                state.searchAuthor = "";
+                state.inspect = null;
+                if (state.searchQuery) {
+                    renderSearch();
+                    runSearch();
+                } else {
+                    state.searchResults = null;
+                    renderSearch();
+                }
+            };
+        }
         $("#searchBtn").onclick = runSearch;
         $("#searchInput").onkeydown = (e) => { if (e.key === "Enter") runSearch(); };
         $$("#modelsBody [data-spreset]").forEach((b) => {
@@ -1060,11 +1346,14 @@
                 const preset = presets[Number(b.dataset.spreset)];
                 if (!preset) return;
                 state.searchQuery = preset.q;
+                state.searchAuthor = "";
                 $("#searchInput").value = preset.q;
                 runSearch();
             };
         });
         drawSearchResults();
+        if (state.inspectLoading) showInspectorLoading();
+        else if (state.inspect) renderInspect();
     }
 
     const IMAGE_QUERY_HINT_RE = /\b(sdxl|illustrious|ilxl|pony|pdxl|animagine|flux|kontext|chroma|kroma|furry|noobai|noob|juggernaut|dreamshaper|sd1\.?5|safetensors|wai[-_ ]?nsfw|hassaku)\b/i;
@@ -1073,15 +1362,16 @@
         const input = $("#searchInput");
         const q = (input ? input.value : state.searchQuery).trim();
         state.searchQuery = q;
-        if (!q) return;
-        if (q.indexOf("huggingface.co/") !== -1 || /^[\w.-]+\/[\w.-]+$/.test(q)) {
+        const author = (state.searchAuthor || "").trim();
+        if (!q && !author) return;
+        if (!author && (q.indexOf("huggingface.co/") !== -1 || /^[\w.-]+\/[\w.-]+$/.test(q))) {
             if (state.kind !== "image" && IMAGE_QUERY_HINT_RE.test(q)) {
                 state.kind = "image";
             }
             openRepo(q);
             return;
         }
-        if (state.kind === "chat" && IMAGE_QUERY_HINT_RE.test(q)) {
+        if (state.kind === "chat" && q && IMAGE_QUERY_HINT_RE.test(q)) {
             state.kind = "image";
             toast(t("autoSwitchedImageSearch"));
             renderSearch();
@@ -1091,9 +1381,14 @@
         state.searchResults = null;
         drawSearchResults();
         try {
-            let data = await api("/api/hf/search?kind=" + state.kind + "&q=" + encodeURIComponent(q));
-            if ((!data.results || !data.results.length) && state.kind === "chat") {
-                const imgData = await api("/api/hf/search?kind=image&q=" + encodeURIComponent(q)).catch(() => null);
+            const url = "/api/hf/search?kind=" + encodeURIComponent(state.kind) +
+                "&q=" + encodeURIComponent(q) +
+                (author ? "&author=" + encodeURIComponent(author) : "");
+            let data = await api(url);
+            if ((!data.results || !data.results.length) && state.kind === "chat" && q) {
+                const imgUrl = "/api/hf/search?kind=image&q=" + encodeURIComponent(q) +
+                    (author ? "&author=" + encodeURIComponent(author) : "");
+                const imgData = await api(imgUrl).catch(() => null);
                 if (imgData && imgData.results && imgData.results.length) {
                     state.kind = "image";
                     data = imgData;
@@ -1129,37 +1424,62 @@
         if (state.searchResults === null) { box.innerHTML = ""; return; }
         if (!state.searchResults.length) { box.innerHTML = '<div class="empty">' + t("noResults") + "</div>"; return; }
         const isImg = state.kind === "image";
-        box.innerHTML = '<div class="model-list">' + state.searchResults.map((r, i) =>
-            '<div class="model-card"><div class="model-main"><div class="model-name">' + esc(r.name) + '</div><div class="small muted">' + esc(r.author) + "</div>" +
-            '<div class="model-meta">' +
-            (r.params_b ? '<span class="badge">' + t("paramsB", { n: r.params_b }) + "</span>" : "") +
-            (r.family ? '<span class="badge">' + esc(r.family) + (r.variant ? " / " + esc(r.variant) : "") + "</span>" : "") +
-            (r.has_gguf_tag ? '<span class="badge">' + t("ggufSceneOnlyBadge") + "</span>" : "") +
-            (r.has_safetensors && !r.has_gguf_tag && (r.family === "sdxl" || r.family === "sd15") ? '<span class="badge ok">' + t("trainableLoraBadge") + "</span>" : (r.has_safetensors ? '<span class="badge">' + t("safetensorsFormatBadge") + "</span>" : "")) +
-            (r.supports_refs ? '<span class="badge accent">' + t("supportsRefs") + "</span>" : "") +
-            '<span class="badge">' + t("downloadsCount", { n: fmtNum(r.downloads) }) + "</span>" +
-            (!isImg ? archBadge(r.arch_supported, r.arch) : "") + "</div></div>" +
-            '<div class="model-actions"><button class="btn primary small" data-open="' + i + '">' + t("openModelCard") + "</button></div></div>").join("") + "</div>";
+        const activeRepo = (state.inspect && state.inspect.repo_id) || "";
+        box.innerHTML = '<div class="model-list">' + state.searchResults.map((r, i) => {
+            const selectedCls = activeRepo && activeRepo === r.repo_id ? " is-selected" : "";
+            return '<div class="model-card' + selectedCls + '" data-repo-card="' + esc(r.repo_id) + '"><div class="model-main">' +
+                authorRowHtml(r.author) +
+                '<div class="model-name">' + esc(r.name) + "</div>" +
+                '<div class="model-meta">' +
+                (r.params_b ? '<span class="badge">' + t("paramsB", { n: r.params_b }) + "</span>" : "") +
+                (r.family ? '<span class="badge">' + esc(r.family) + (r.variant ? " / " + esc(r.variant) : "") + "</span>" : "") +
+                (r.has_gguf_tag ? '<span class="badge">' + t("ggufSceneOnlyBadge") + "</span>" : "") +
+                (r.has_safetensors && !r.has_gguf_tag && (r.family === "sdxl" || r.family === "sd15") ? '<span class="badge ok">' + t("trainableLoraBadge") + "</span>" : (r.has_safetensors ? '<span class="badge">' + t("safetensorsFormatBadge") + "</span>" : "")) +
+                (r.license ? '<span class="badge">' + esc(r.license) + "</span>" : "") +
+                (r.supports_refs ? '<span class="badge accent">' + t("supportsRefs") + "</span>" : "") +
+                '<span class="badge">' + t("downloadsCount", { n: fmtNum(r.downloads) }) + "</span>" +
+                (!isImg ? archBadge(r.arch_supported, r.arch) : "") + "</div></div>" +
+                '<div class="model-actions"><button class="btn primary small" data-open="' + i + '">' + t("openModelCard") + "</button></div></div>";
+        }).join("") + "</div>";
+        bindAuthorFilterButtons("#searchResults");
         $$("#searchResults [data-open]").forEach((b) => { b.onclick = () => openRepo(state.searchResults[Number(b.dataset.open)].repo_id); });
+        syncInspectorLayout();
+    }
+
+    function showInspectorLoading() {
+        const drawer = $("#modelsInspector");
+        if (!drawer) return;
+        syncInspectorLayout();
+        drawer.innerHTML = '<div class="inspector-header"><div><h2>' + esc(state.inspectRepoName || "") + '</h2></div>' +
+            '<button type="button" class="btn small" id="inspectClose" title="' + esc(t("closeInspector")) + '">' + ICONS.close + "</button></div>" +
+            taskProgressHtml({
+                label: t("inspectingRepo", { r: state.inspectRepoName }),
+                percent: null,
+                startedAtMs: state.inspectStartedAt || Date.now(),
+            });
+        const cls = $("#inspectClose");
+        if (cls) cls.onclick = closeInspector;
     }
 
     async function openRepo(repoId) {
+        if (!$("#modelsInspector")) {
+            renderSearch();
+        }
         state.inspectStartedAt = Date.now();
         state.inspectRepoName = repoId;
-        $("#modelsBody").innerHTML = taskProgressHtml({
-            label: t("inspectingRepo", { r: repoId }),
-            percent: null,
-            startedAtMs: state.inspectStartedAt,
-        });
+        state.inspectLoading = true;
+        showInspectorLoading();
         try {
             state.inspect = await api("/api/hf/inspect", { method: "POST", body: { repo_id: repoId, kind: state.kind } });
         } catch (e) {
             state.inspect = null;
+            state.inspectLoading = false;
             state.inspectStartedAt = 0;
+            syncInspectorLayout();
             toast(e.status === 502 || e.status === 0 ? t("offlineStore") : e.message);
-            renderSearch();
             return;
         }
+        state.inspectLoading = false;
         state.inspectStartedAt = 0;
         renderInspect();
     }
@@ -1184,25 +1504,50 @@
 
     function renderInspect() {
         const r = state.inspect;
+        const drawer = $("#modelsInspector");
+        if (!r || !drawer) return;
+        syncInspectorLayout();
+
         const models = r.files.filter((f) => !f.is_projector);
         const projectors = r.files.filter((f) => f.is_projector && !f.split);
         const defaultProj = bestProjector(r.files);
         const isImg = r.kind === "image";
         const rec = r.recommended_download;
+        const repoUrl = (r.repo_url && /^https?:\/\//.test(r.repo_url)) ? r.repo_url : ("https://huggingface.co/" + r.repo_id);
 
-        let html = '<div style="margin-bottom:14px"><button class="btn small" id="inspectBack">&larr; ' + t("tabSearch") + "</button></div>" +
-            '<div class="card"><div class="card-head"><div><h2>' + esc(r.repo_id) + '</h2><div class="model-meta">' +
-            (r.params_b ? '<span class="badge">' + t("paramsB", { n: r.params_b }) + "</span>" : "") +
-            (r.family ? '<span class="badge">' + esc(r.family) + "</span>" : "") +
+        const specs = [];
+        if (r.params_b) specs.push([t("paramsB", { n: r.params_b }), r.ctx_train ? t("ctxValue", { n: fmtNum(r.ctx_train) }) : (r.arch || r.family || "")]);
+        if (r.license) specs.push([t("metaLicense"), r.license]);
+        if (r.languages && r.languages.length) specs.push([t("metaLanguages"), r.languages.map((x) => x.toUpperCase()).join(", ")]);
+        if (r.base_model) specs.push([t("metaBaseModel"), r.base_model]);
+        if (r.last_modified) specs.push([t("metaUpdated"), fmtShortDate(r.last_modified)]);
+        specs.push([t("downloadsCount", { n: fmtNum(r.downloads) }), t("metaLikes", { n: fmtNum(r.likes || 0) })]);
+
+        let html = '<div class="inspector-header"><div style="min-width:0">' +
+            authorRowHtml(r.author) +
+            "<h2>" + esc(r.name || r.repo_id) + "</h2>" +
+            '<div class="small muted mono" style="margin-top:2px">' + esc(r.repo_id) + "</div>" +
+            '</div><div class="row" style="flex-shrink:0">' +
+            '<a class="btn small" href="' + esc(repoUrl) + '" target="_blank" rel="noopener noreferrer" title="' + esc(t("openOnHf")) + '">' + ICONS.external + "HF</a>" +
+            '<button type="button" class="btn small" id="inspectClose" title="' + esc(t("closeInspector")) + '">' + ICONS.close + "</button>" +
+            "</div></div>" +
+            '<div class="model-meta">' +
+            (r.family ? '<span class="badge">' + esc(r.family) + (r.variant ? " / " + esc(r.variant) : "") + "</span>" : "") +
             (r.supports_refs ? '<span class="badge accent">' + t("supportsRefs") + "</span>" : "") +
-            '<span class="badge">' + t("downloadsCount", { n: fmtNum(r.downloads) }) + "</span>" +
-            (!isImg ? archBadge(r.arch_supported, r.arch) : "") + "</div></div></div>";
+            (!isImg ? archBadge(r.arch_supported, r.arch) : "") +
+            "</div>";
+
+        if (specs.length) {
+            html += '<div class="inspector-specs">' + specs.map((s) =>
+                '<div class="spec-box"><div class="spec-label">' + esc(s[0]) + '</div><div class="spec-val" title="' + esc(s[1]) + '">' + esc(s[1]) + "</div></div>"
+            ).join("") + "</div>";
+        }
 
         if (!r.has_gguf) {
-            html += '<div class="note bad">' + t(r.diffusers_only ? "noDiffusersSingleFile" : "noGguf") + "</div>";
+            html += '<div class="note bad" style="margin-top:14px">' + t(r.diffusers_only ? "noDiffusersSingleFile" : "noGguf") + "</div>";
             if (r.suggestions && r.suggestions.length) {
-                html += '<div class="group-title">' + t("suggestions") + '</div><div class="model-list">' + r.suggestions.map((s, i) =>
-                    '<div class="model-card"><div class="model-main"><div class="model-name">' + esc(s.repo_id) + '</div></div><div class="model-actions"><button class="btn primary small" data-sugg="' + i + '">' + t("openModelCard") + "</button></div></div>").join("") + "</div>";
+                html += '<div class="inspector-section"><h3>' + t("suggestions") + '</h3><div class="model-list">' + r.suggestions.map((s, i) =>
+                    '<div class="model-card"><div class="model-main"><div class="model-name">' + esc(s.repo_id) + '</div></div><div class="model-actions"><button class="btn primary small" data-sugg="' + i + '">' + t("openModelCard") + "</button></div></div>").join("") + "</div></div>";
             }
         } else {
             if (rec && rec.file) {
@@ -1253,10 +1598,18 @@
                       (f.role === "model" ? '<button class="btn primary small" data-idl-load="' + i + '">' + t("downloadAndLoad") + "</button>" : ""))) + "</div></div>").join("");
             html += "</details>";
         }
-        html += "</div>";
-        $("#modelsBody").innerHTML = html;
-        $("#inspectBack").onclick = () => { state.inspect = null; renderSearch(); };
-        $$("#modelsBody [data-sugg]").forEach((b) => { b.onclick = () => openRepo(r.suggestions[Number(b.dataset.sugg)].repo_id); });
+
+        html += '<div class="inspector-section"><h3>' + esc(t("readmeTitle")) + "</h3>" +
+            (r.readme_markdown
+                ? '<div class="readme-body">' + renderSafeMarkdown(r.readme_markdown) + "</div>"
+                : '<div class="small muted">' + esc(t("readmeEmpty")) + "</div>") +
+            "</div>";
+
+        drawer.innerHTML = html;
+        bindAuthorFilterButtons("#modelsInspector");
+        const closeBtn = $("#inspectClose");
+        if (closeBtn) closeBtn.onclick = closeInspector;
+        $$("#modelsInspector [data-sugg]").forEach((b) => { b.onclick = () => openRepo(r.suggestions[Number(b.dataset.sugg)].repo_id); });
 
         const dlBundleBtn = $("#recBundleDl");
         if (dlBundleBtn && rec && rec.file) {
@@ -1310,15 +1663,15 @@
             }
             return files;
         };
-        $$("#modelsBody [data-idl]").forEach((b) => {
+        $$("#modelsInspector [data-idl]").forEach((b) => {
             b.onclick = () => {
                 const target = models[Number(b.dataset.idl)];
                 startDownload(r.repo_id, filesFor(target), target.role === "image", b);
             };
         });
-        $$("#modelsBody [data-idl-load]").forEach((b) => { b.onclick = () => startDownload(r.repo_id, filesFor(models[Number(b.dataset["idlLoad"])]), true, b); });
-        $$("#modelsBody [data-iload]").forEach((b) => { b.onclick = () => loadModel(models[Number(b.dataset.iload)].local_name); });
-        $$("#modelsBody [data-isel]").forEach((b) => { b.onclick = () => selectImageModel(models[Number(b.dataset.isel)].local_name); });
+        $$("#modelsInspector [data-idl-load]").forEach((b) => { b.onclick = () => startDownload(r.repo_id, filesFor(models[Number(b.dataset["idlLoad"])]), true, b); });
+        $$("#modelsInspector [data-iload]").forEach((b) => { b.onclick = () => loadModel(models[Number(b.dataset.iload)].local_name); });
+        $$("#modelsInspector [data-isel]").forEach((b) => { b.onclick = () => selectImageModel(models[Number(b.dataset.isel)].local_name); });
     }
 
     // ---- AI assistant (top-level view-assistant)
@@ -1837,15 +2190,92 @@
         $("#view-system").innerHTML =
             '<div class="stack">' +
             '<div class="grid-2"><div class="card" id="sysHardware"></div><div class="card" id="sysEngine"></div></div>' +
+            '<div class="card" id="sysUpdates"></div>' +
             '<div class="card" id="sysSettings"></div>' +
             '<div class="card" id="sysLogs"></div></div>';
     }
 
     async function enterSystem() {
+        renderUpdatesCard();
         await Promise.all([refreshHardware(), loadSettings()]);
         renderSettings();
         renderLogsCard();
         refreshLogs();
+        if (!state.updateInfo && !state.updateChecking) {
+            checkHubUpdates(false);
+        }
+    }
+
+    async function checkHubUpdates(force) {
+        if (state.updateChecking) return;
+        state.updateChecking = true;
+        state.updateError = "";
+        if (state.view === "system") renderUpdatesCard();
+        try {
+            state.updateInfo = await api("/api/updates/check" + (force ? "?force=true" : ""));
+            state.updateError = (state.updateInfo && state.updateInfo.error) ? String(state.updateInfo.error) : "";
+        } catch (e) {
+            state.updateError = (e && e.message) ? String(e.message) : t("updatesCheckError");
+        }
+        state.updateChecking = false;
+        updateSidebarMeta();
+        if (state.view === "system") renderUpdatesCard();
+    }
+
+    function safeHttpsUrl(url) {
+        const s = String(url || "").trim();
+        return /^https?:\/\//i.test(s) ? s : "";
+    }
+
+    function renderUpdatesCard() {
+        const box = $("#sysUpdates");
+        if (!box) return;
+        const u = state.updateInfo;
+        const curVer = (u && u.current_version) || (state.status && state.status.version) || "2.1.1";
+        const latestVer = (u && u.latest_version) || "-";
+
+        let statusHtml = "";
+        if (state.updateChecking) {
+            statusHtml = '<span class="badge">' + esc(t("updatesChecking")) + "</span>";
+        } else if (state.updateError || (u && u.error && !u.latest_version)) {
+            statusHtml = '<span class="badge warn">' + esc(t("updatesCheckError")) + "</span>";
+        } else if (u && u.has_update) {
+            statusHtml = '<span class="badge accent">' + esc(t("updatesAvailable", { v: u.latest_version })) + "</span>";
+        } else if (u && u.latest_version) {
+            statusHtml = '<span class="badge ok">' + esc(t("updatesUpToDate")) + "</span>";
+        }
+
+        const srvUrl = safeHttpsUrl(u && u.server_zip_url);
+        const apkUrl = safeHttpsUrl(u && u.apk_url);
+        const relUrl = safeHttpsUrl(u && u.release_url);
+
+        let html = '<div class="card-head"><div><h2>' + esc(t("updatesTitle")) + '</h2>' +
+            '<div class="small muted">' + esc(t("updatesSubtitle")) + "</div></div>" +
+            '<button type="button" class="btn small" id="checkUpdatesBtn"' + (state.updateChecking ? " disabled" : "") + ">" +
+            ICONS.refresh + esc(state.updateChecking ? t("updatesChecking") : t("updatesCheckBtn")) + "</button></div>" +
+            '<div class="updates-grid">' +
+            '<div class="spec-box"><div class="spec-label">' + esc(t("updatesCurrent")) + '</div><div class="spec-val mono">v' + esc(curVer) + "</div></div>" +
+            '<div class="spec-box"><div class="spec-label">' + esc(t("updatesLatest")) + '</div><div class="spec-val mono">' + esc(latestVer !== "-" ? "v" + latestVer : "-") + "</div></div>" +
+            "</div>" +
+            '<div class="row" style="align-items:center;gap:10px">' + statusHtml + "</div>";
+
+        if (u && (srvUrl || apkUrl || relUrl)) {
+            html += '<div class="row" style="margin-top:12px">' +
+                (srvUrl ? '<a class="btn primary small" href="' + esc(srvUrl) + '" target="_blank" rel="noopener noreferrer">' + ICONS.download + esc(t("updatesDownloadServer")) + "</a>" : "") +
+                (apkUrl ? '<a class="btn small" href="' + esc(apkUrl) + '" target="_blank" rel="noopener noreferrer">' + ICONS.download + esc(t("updatesDownloadApk")) + "</a>" : "") +
+                (relUrl ? '<a class="btn small" href="' + esc(relUrl) + '" target="_blank" rel="noopener noreferrer">' + ICONS.external + esc(t("updatesOpenRelease")) + "</a>" : "") +
+                "</div>";
+        }
+
+        const notesText = u ? (u.notes || u.release_notes || "") : "";
+        if (notesText) {
+            html += '<details class="expert-details"><summary>' + esc(t("updatesNotesTitle")) +
+                '</summary><div class="readme-body">' + renderSafeMarkdown(notesText) + "</div></details>";
+        }
+
+        box.innerHTML = html;
+        const btn = $("#checkUpdatesBtn");
+        if (btn) btn.onclick = () => checkHubUpdates(true);
     }
 
     async function refreshHardware() {
@@ -1853,6 +2283,7 @@
             const resp = await api("/api/hardware");
             state.hw = Object.assign({}, resp.hardware, { profile: resp.profile });
         } catch (e) { return; }
+        updateSidebarMeta();
         if (state.view === "system") renderHardware();
     }
 
@@ -2061,12 +2492,155 @@
         });
     }
 
+    const CHEVRON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"><path d="m6 9 6 6 6-6"/></svg>';
+
+    function closePixelSelectOverlay() {
+        const existing = $("#pxSelectOverlay");
+        if (existing) existing.remove();
+    }
+
+    function openPixelSelectModal(select, triggerBtn) {
+        closePixelSelectOverlay();
+        const prevEl = select.previousElementSibling;
+        const wrapParent = select.parentElement && select.parentElement.parentElement;
+        let labelText = t("selectChooseTitle");
+        if (prevEl && prevEl.classList && prevEl.classList.contains("field-label")) {
+            labelText = prevEl.textContent || labelText;
+        } else if (wrapParent) {
+            const fl = wrapParent.querySelector(".field-label");
+            if (fl && fl.textContent) labelText = fl.textContent;
+        }
+
+        const overlay = document.createElement("div");
+        overlay.id = "pxSelectOverlay";
+        overlay.className = "px-select-overlay";
+
+        const sheet = document.createElement("div");
+        sheet.className = "px-select-sheet";
+        sheet.onclick = (e) => e.stopPropagation();
+
+        const head = document.createElement("div");
+        head.className = "px-select-head";
+        const title = document.createElement("div");
+        title.className = "px-select-title";
+        title.textContent = labelText;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "btn small";
+        closeBtn.innerHTML = ICONS.close;
+        closeBtn.onclick = closePixelSelectOverlay;
+        head.appendChild(title);
+        head.appendChild(closeBtn);
+
+        const list = document.createElement("div");
+        list.className = "px-select-list";
+
+        Array.from(select.options).forEach((opt) => {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.className = "px-select-opt" + (opt.value === select.value ? " active" : "");
+            item.disabled = opt.disabled;
+
+            const textSpan = document.createElement("span");
+            textSpan.className = "px-select-opt-text";
+            textSpan.textContent = opt.textContent || opt.label || opt.value;
+
+            const checkBox = document.createElement("span");
+            checkBox.className = "px-select-check";
+            checkBox.innerHTML = ICONS.check;
+
+            item.appendChild(textSpan);
+            item.appendChild(checkBox);
+            item.onclick = () => {
+                if (opt.disabled) return;
+                select.value = opt.value;
+                const labelSpan = triggerBtn.querySelector(".px-select-btn-label");
+                if (labelSpan) labelSpan.textContent = textSpan.textContent;
+                closePixelSelectOverlay();
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+            };
+            list.appendChild(item);
+        });
+
+        sheet.appendChild(head);
+        sheet.appendChild(list);
+        overlay.appendChild(sheet);
+        overlay.onclick = closePixelSelectOverlay;
+        document.body.appendChild(overlay);
+    }
+
+    function enhancePixelSelects(root) {
+        const scope = root || $(".main-pane") || document;
+        $$("select", scope).forEach((select) => {
+            if (select.dataset.pxEnhanced === "1") {
+                const wrap = select.parentElement;
+                const btn = wrap && wrap.querySelector(".px-select-btn");
+                if (btn) {
+                    btn.disabled = select.disabled;
+                    const lbl = btn.querySelector(".px-select-btn-label");
+                    const chosen = select.options[select.selectedIndex];
+                    if (lbl && chosen) lbl.textContent = chosen.textContent || chosen.value;
+                }
+                return;
+            }
+            select.dataset.pxEnhanced = "1";
+            const parent = select.parentElement;
+            if (!parent) return;
+
+            const wrap = document.createElement("div");
+            wrap.className = "px-select-wrap";
+            parent.insertBefore(wrap, select);
+            wrap.appendChild(select);
+            select.classList.add("px-native-select");
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "px-select-btn";
+            btn.disabled = select.disabled;
+
+            const labelSpan = document.createElement("span");
+            labelSpan.className = "px-select-btn-label";
+            const chosen = select.options[select.selectedIndex];
+            labelSpan.textContent = chosen ? (chosen.textContent || chosen.value) : "";
+
+            btn.appendChild(labelSpan);
+            btn.insertAdjacentHTML("beforeend", CHEVRON_SVG);
+            btn.onclick = () => openPixelSelectModal(select, btn);
+            wrap.appendChild(btn);
+
+            select.addEventListener("change", () => {
+                const opt = select.options[select.selectedIndex];
+                if (opt) labelSpan.textContent = opt.textContent || opt.value;
+            });
+        });
+    }
+
+    let pxSelectObserver = null;
+    function observePixelSelects() {
+        const target = $(".main-pane") || document.body;
+        if (!target || pxSelectObserver) return;
+        let scheduled = false;
+        pxSelectObserver = new MutationObserver(() => {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(() => {
+                scheduled = false;
+                enhancePixelSelects(target);
+            });
+        });
+        pxSelectObserver.observe(target, { childList: true, subtree: true });
+        enhancePixelSelects(target);
+    }
+
     function start() {
         bindGlobal();
+        observePixelSelects();
         renderAll();
+        enhancePixelSelects();
         refreshStatus();
         refreshImageLibrary();
         refreshHardware().then(() => { if (state.view === "home") updateHome(); });
+        checkHubUpdates(false);
         setInterval(refreshStatus, 1500);
         setInterval(updateLiveElapsedNodes, 1000);
         setInterval(() => { if (state.view === "system") { refreshHardware(); refreshLogs(); } }, 5000);

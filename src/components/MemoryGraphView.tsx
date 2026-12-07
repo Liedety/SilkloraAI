@@ -454,34 +454,34 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({
     <div className="space-y-3">
       {/* View Switcher Bar */}
       <div className="flex items-center justify-between pb-1">
-        <div className="flex items-center gap-1 bg-silk-850 p-1 rounded-xl border border-silk-800">
+        <div className="flex items-center gap-1 bg-silk-850 p-1 rounded-xl border hairline-border">
           <button
             type="button"
             onClick={() => setViewMode('graph')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               viewMode === 'graph'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
+                ? 'btn-primary'
+                : 'text-silk-400 hover:text-[#ededee]'
             }`}
           >
-            <Network className="w-3.5 h-3.5" />
+            <Network className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span>{isRu ? 'Граф' : 'Graph'}</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode('cards')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
               viewMode === 'cards'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
+                ? 'btn-primary'
+                : 'text-silk-400 hover:text-[#ededee]'
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
+            <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span>{isRu ? 'Карточки' : 'Cards'}</span>
           </button>
         </div>
 
-        <div className="text-[11px] font-mono text-slate-400 bg-silk-850 px-2.5 py-1 rounded-lg border border-silk-800">
+        <div className="text-[11px] font-mono text-silk-400 bg-silk-850 px-2.5 py-1 rounded-lg border hairline-border tabular-nums">
           {nodes.length} {isRu ? 'воспоминаний' : 'items'}
         </div>
       </div>
@@ -554,7 +554,7 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
-                    className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase text-white tracking-wider shrink-0"
+                    className="px-2 py-0.5 rounded text-[11px] font-medium text-white shrink-0"
                     style={{ backgroundColor: TYPE_CONFIG[selectedNode.type]?.bg || '#0284c7' }}
                   >
                     {isRu
@@ -599,8 +599,8 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({
         <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
           {nodes.length === 0 ? (
             <div className="text-center py-10 px-4 space-y-2">
-              <div className="w-10 h-10 rounded-2xl bg-silk-850 border border-silk-800 mx-auto flex items-center justify-center text-slate-500">
-                <Network className="w-5 h-5 text-violet-400" />
+              <div className="w-10 h-10 bg-silk-850 border border-white/20 mx-auto flex items-center justify-center">
+                <Network className="w-5 h-5 theme-accent-text" />
               </div>
               <p className="text-xs font-semibold text-slate-300">
                 {isRu ? 'Узлы памяти пока не сформированы' : 'No memory nodes formed yet'}
@@ -617,13 +617,13 @@ export const MemoryGraphView: React.FC<MemoryGraphViewProps> = ({
               return (
                 <div
                   key={node.id}
-                  className="p-3.5 rounded-xl bg-silk-850 border border-silk-800 space-y-2 shadow-sm hover:border-silk-700 transition-all border-l-4"
+                  className="p-3.5 rounded-xl bg-silk-850 border hairline-border space-y-2 hover:border-white/20 transition-colors border-l-4"
                   style={{ borderLeftColor: conf.border }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className="px-2 py-0.5 rounded text-[10px] font-semibold text-white uppercase tracking-wider shrink-0"
+                        className="px-2 py-0.5 rounded text-[11px] font-medium text-white shrink-0"
                         style={{ backgroundColor: conf.bg }}
                       >
                         {isRu ? conf.labelRu : conf.labelEn}
