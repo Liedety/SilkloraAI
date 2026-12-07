@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, DEFAULT_THEME, initDatabaseDefaults } from './db';
+import { translations } from './i18n';
 import type { Language } from './types';
 import { Navigation, type TabType } from './components/Navigation';
 import { FloatingSaveButton } from './components/FloatingSaveButton';
@@ -14,6 +15,11 @@ import {
   resolveActiveTheme,
   saveCachedTheme,
 } from './utils/themePersistence';
+import {
+  APP_VERSION,
+  checkForAppUpdate,
+  type UpdateCheckResult,
+} from './services/updater';
 
 interface SavedChatRef {
   type: 'character' | 'group';
@@ -21,16 +27,14 @@ interface SavedChatRef {
 }
 
 export const App: React.FC = () => {
-  // The app always opens on the characters list; each chat reopens its own last session
   const [activeTab, setActiveTab] = useState<TabType>('characters');
   const [activeChat, setActiveChat] = useState<SavedChatRef | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
-  // Floating save button state
   const [isDirty, setIsDirty] = useState(false);
   const [saveAction, setSaveAction] = useState<(() => Promise<void>) | null>(null);
   const [isSaved, setIsSaved] = useState(false);
 
-  // Settings query + synchronous cached fallback so chat entry never resets message appearance
   const settings = useLiveQuery(() => db.settings.get('default'));
   const cachedThemeOnMount = useMemo(() => readCachedTheme(undefined, DEFAULT_THEME), []);
   const resolvedTheme = useMemo(
@@ -43,11 +47,11 @@ export const App: React.FC = () => {
     [settings?.theme, cachedThemeOnMount]
   );
   const language: Language = settings?.language || 'en';
+  const t = translations[language];
 
   useEffect(() => {
     (async () => {
       await initDatabaseDefaults();
-      // Ask the system not to evict local data (settings, chats, theme) under storage pressure
       try {
         await navigator.storage?.persist?.();
       } catch {
@@ -56,7 +60,22 @@ export const App: React.FC = () => {
     })();
   }, []);
 
-  // Apply theme CSS variables synchronously before paint and keep localStorage cache warm
+  useEffect(() => {
+    if (!settings) return;
+    if (settings.autoCheckUpdates === false) return;
+    let cancelled = false;
+    checkForAppUpdate().then((res) => {
+      if (cancelled) return;
+      setUpdateInfo(res);
+      if (!res.error) {
+        db.settings.update('default', { lastUpdateCheckAt: res.checkedAt }).catch(() => {});
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings?.id, settings?.autoCheckUpdates]);
+
   useLayoutEffect(() => {
     applyThemeToDocument(resolvedTheme);
     if (settings?.theme) {
@@ -105,9 +124,20 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col overflow-hidden app-bg text-slate-100 font-sans select-none">
+    <div className="relative w-full h-full flex flex-col min-[900px]:flex-row overflow-hidden app-bg text-[#ededee] font-sans select-none">
+      {/* Desktop Sidebar & Mobile Bottom Navigation (Hidden while in active chat) */}
+      {!activeChat && (
+        <Navigation
+          activeTab={activeTab}
+          onChangeTab={handleTabChange}
+          language={language}
+          hasUpdate={Boolean(updateInfo?.hasUpdate)}
+          appVersion={APP_VERSION}
+        />
+      )}
+
       {/* Active Screen */}
-      <main className="flex-1 w-full h-full overflow-hidden">
+      <main className="flex-1 min-w-0 w-full h-full overflow-hidden">
         {activeChat ? (
           <div key={`chat-${activeChat.type}-${activeChat.targetId}`} className="w-full h-full animate-chat-in">
             <ChatView
@@ -139,6 +169,8 @@ export const App: React.FC = () => {
                 language={language}
                 onLanguageChange={handleLanguageChange}
                 onDirtyChange={handleDirtyChange}
+                updateInfo={updateInfo}
+                onUpdateInfoChange={setUpdateInfo}
               />
             )}
           </div>
@@ -150,19 +182,10 @@ export const App: React.FC = () => {
         visible={isDirty && !activeChat}
         onSave={handleSave}
         saved={isSaved}
-        label={language === 'ru' ? 'Сохранить' : 'Save'}
-        savedLabel={language === 'ru' ? 'Сохранено!' : 'Saved!'}
-        accentColor={settings?.theme?.accentColor}
+        label={t.save}
+        savedLabel={t.savedButtonLabel}
+        accentColor={resolvedTheme.accentColor}
       />
-
-      {/* Bottom Navigation (Hidden while in active chat) */}
-      {!activeChat && (
-        <Navigation
-          activeTab={activeTab}
-          onChangeTab={handleTabChange}
-          language={language}
-        />
-      )}
     </div>
   );
 };

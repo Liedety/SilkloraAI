@@ -28,7 +28,7 @@ SilkloraAI works with:
 
 ---
 
-## Quick Start (v2.1.0)
+## Quick Start (v2.1.1)
 
 ### 1. Android App
 1. Download `silklora-ai.apk` from [Releases](../../releases).

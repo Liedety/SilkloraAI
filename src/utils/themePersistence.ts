@@ -4,20 +4,20 @@ import { fontStack } from './fonts.ts';
 export const THEME_CACHE_STORAGE_KEY = 'silklora_theme_cache_v1';
 
 export const FALLBACK_THEME_BASE: ThemeConfig = {
-  id: 'graphite',
-  name: 'Graphite',
-  accentColor: '#52525b',
-  actionColor: '#a1a1aa',
-  appBgColor: '#09090b',
-  appSurfaceColor: '#111114',
-  bubbleUserBg: '#222227',
-  bubbleBotBg: '#141418',
-  bubbleRadius: 16,
-  bubbleOpacity: 0.92,
+  id: 'pixel-monochrome',
+  name: 'Pixel Monochrome',
+  accentColor: '#ffffff',
+  actionColor: '#a3a3a3',
+  appBgColor: '#000000',
+  appSurfaceColor: '#0a0a0a',
+  bubbleUserBg: '#141414',
+  bubbleBotBg: '#0a0a0a',
+  bubbleRadius: 0,
+  bubbleOpacity: 1.0,
   fontSize: 15,
-  backgroundTint: 0.72,
-  fontFamily: 'sans',
-  usePixelUiFont: false,
+  backgroundTint: 0.85,
+  fontFamily: 'mono',
+  usePixelUiFont: true,
   lineHeight: 'relaxed',
 };
 
@@ -70,10 +70,22 @@ export function adjustBrightness(hex: string, percent: number): string {
   return `#${((1 << 24) + (newR << 16) + (newG << 8) + newB).toString(16).slice(1)}`;
 }
 
+function linearizeChannel(c255: number): number {
+  const s = c255 / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+  return 0.2126 * linearizeChannel(rgb[0]) + 0.7152 * linearizeChannel(rgb[1]) + 0.0722 * linearizeChannel(rgb[2]);
+}
+
 export function contrastTextColor(hex: string): string {
-  const [r, g, b] = parseHexColor(hex);
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.62 ? '#09090b' : '#f4f4f5';
+  const lum = relativeLuminance(parseHexColor(hex));
+  const darkLum = relativeLuminance([13, 13, 15]);
+  const lightLum = relativeLuminance([244, 244, 245]);
+  const contrastWithDark = (Math.max(lum, darkLum) + 0.05) / (Math.min(lum, darkLum) + 0.05);
+  const contrastWithLight = (Math.max(lum, lightLum) + 0.05) / (Math.min(lum, lightLum) + 0.05);
+  return contrastWithDark >= contrastWithLight ? '#0d0d0f' : '#f4f4f5';
 }
 
 function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
@@ -202,14 +214,17 @@ export function applyThemeToDocument(
   const root = doc.documentElement;
   const accent = theme.accentColor;
   const action = theme.actionColor;
-  const bg = theme.appBgColor || '#09090b';
-  const surface = theme.appSurfaceColor || '#111114';
+  const bg = theme.appBgColor || '#000000';
+  const surface = theme.appSurfaceColor || '#0a0a0a';
 
-  const accentHover = adjustBrightness(accent, 15);
-  const accentLight = adjustBrightness(accent, 42);
-  const surfaceElevated = adjustBrightness(surface, 14);
-  const border = adjustBrightness(surface, 26);
-  const borderSubtle = adjustBrightness(surface, 38);
+  const accentLum = relativeLuminance(parseHexColor(accent));
+  const accentHover = accentLum > 0.65 ? adjustBrightness(accent, -14) : adjustBrightness(accent, 14);
+  const accentLight = accentLum > 0.65 ? accent : adjustBrightness(accent, 34);
+  const surfaceElevated = adjustBrightness(surface, 18);
+  const border = adjustBrightness(surface, 34);
+  const borderSubtle = adjustBrightness(surface, 48);
+  const isAmber = theme.id === 'amber-crt';
+  const isPhosphor = theme.id === 'phosphor-green';
 
   root.style.setProperty('--theme-accent', accent);
   root.style.setProperty('--theme-accent-rgb', hexToRgb(accent));
@@ -232,6 +247,17 @@ export function applyThemeToDocument(
   root.style.setProperty('--app-border-rgb', hexToRgb(border));
   root.style.setProperty('--app-border-subtle', borderSubtle);
   root.style.setProperty('--app-border-subtle-rgb', hexToRgb(borderSubtle));
+  root.style.setProperty(
+    '--app-hairline',
+    isAmber
+      ? 'rgba(230, 169, 87, 0.18)'
+      : isPhosphor
+        ? 'rgba(134, 217, 147, 0.18)'
+        : 'rgba(255, 255, 255, 0.14)'
+  );
+  root.style.setProperty('--text-primary', isAmber ? '#f4e5cd' : isPhosphor ? '#dcfce7' : '#ffffff');
+  root.style.setProperty('--text-secondary', isAmber ? '#b39b78' : isPhosphor ? '#86b894' : '#a3a3a3');
+  root.style.setProperty('--text-muted', isAmber ? '#857054' : isPhosphor ? '#5d876a' : '#737373');
 
   // Chat message bubble CSS custom properties (persistent across screen mounts)
   root.style.setProperty('--bubble-user-bg', hexToRgba(theme.bubbleUserBg, theme.bubbleOpacity));
@@ -247,10 +273,11 @@ export function applyThemeToDocument(
     metaThemeColor.setAttribute('content', bg);
   }
 
-  const fontChoice = theme.fontFamily || 'sans';
+  const fontChoice = theme.fontFamily || 'mono';
   root.style.setProperty('--app-font', fontStack(fontChoice));
   root.style.setProperty('--chat-font-family', 'inherit');
   root.setAttribute('data-font', fontChoice);
+  root.setAttribute('data-pixel-ui', theme.usePixelUiFont ? 'true' : 'false');
 
   return theme;
 }

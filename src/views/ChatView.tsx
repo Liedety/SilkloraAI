@@ -14,7 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  Sparkles,
+  Brain,
   Check,
   Eye,
   EyeOff,
@@ -333,8 +333,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   // Folded thoughts state
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
 
-  // Bot message manual emotion sprite picker
+  // Bot message manual emotion sprite picker & selected bubble actions
   const [emotionPickerMsgId, setEmotionPickerMsgId] = useState<string | null>(null);
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
 
   // Scene Generation UI state (/scene)
   const [isGeneratingScene, setIsGeneratingScene] = useState(false);
@@ -494,7 +495,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     adjustTextareaHeight();
   }, [inputText]);
 
-  const matchingSlashCommands = filterSlashCommands(inputText);
+  const matchingSlashCommands = inputText.trimStart().startsWith('/')
+    ? filterSlashCommands(inputText)
+    : showSlashMenu
+      ? filterSlashCommands('/')
+      : [];
 
   // Slash command trigger & auto-expanding textarea
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1749,8 +1754,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         return (
           <span
             key={i}
-            className="italic font-normal"
-            style={{ color: currentTheme.actionColor || 'var(--theme-action, #a1a1aa)' }}
+            style={{ color: currentTheme.actionColor || 'var(--theme-action, #d2b18d)' }}
           >
             {part}
           </span>
@@ -1762,9 +1766,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const bgImage = type === 'character' ? character?.chatBackground : group?.chatBackground;
 
+  const chatSubtitle = session?.sceneState?.location?.locationName?.trim()
+    ? session.sceneState.location.locationName.trim()
+    : type === 'group'
+      ? `${group?.characterIds.length || 0} ${t.membersCount}`
+      : t.inRoleplay;
+
   return (
     <div
-      className="relative flex flex-col h-full overflow-hidden bg-silk-950 text-slate-100"
+      className="relative flex flex-col h-full overflow-hidden bg-silk-950 text-[#ededee]"
       style={{
         backgroundImage: bgImage ? `url(${bgImage})` : undefined,
         backgroundSize: 'cover',
@@ -1775,85 +1785,84 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <div
         className="absolute inset-0 pointer-events-none z-0"
         style={{
-          backgroundColor: `rgba(var(--app-bg-rgb, 7, 9, 14), ${currentTheme.backgroundTint})`,
+          backgroundColor: `rgba(var(--app-bg-rgb, 13, 13, 15), ${currentTheme.backgroundTint})`,
         }}
       />
 
       {/* 1. Header */}
-      <div className="relative z-10 flex items-center justify-between px-4 py-3 bg-silk-900/80 backdrop-blur-xl border-b border-silk-800/80 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            onClick={onBack}
-            type="button"
-            className="p-1.5 -ml-1 text-slate-400 hover:text-white rounded-xl hover:bg-silk-800 shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
+      <div className="relative z-10 h-14 px-4 min-[900px]:px-6 bg-silk-900/90 backdrop-blur-xl border-b hairline-border shrink-0 flex items-center">
+        <div className="max-w-[720px] mx-auto w-full flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={onBack}
+              type="button"
+              className="p-1.5 -ml-1.5 text-silk-400 hover:text-[#ededee] rounded-lg hover:bg-silk-850 shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" strokeWidth={1.6} />
+            </button>
 
-          {/* Avatar & Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="relative w-9 h-9 rounded-xl overflow-hidden bg-silk-800 border border-silk-700 shrink-0">
-              <AvatarImage
-                src={type === 'character' ? character?.avatar : group?.avatar}
-                alt={type === 'character' ? character?.name : group?.name}
-                isGroup={type === 'group'}
-                className="w-full h-full object-cover"
-              />
-            </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-silk-850 border hairline-border shrink-0">
+                <AvatarImage
+                  src={type === 'character' ? character?.avatar : group?.avatar}
+                  alt={type === 'character' ? character?.name : group?.name}
+                  isGroup={type === 'group'}
+                  className="w-full h-full object-cover"
+                />
+              </div>
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white leading-tight truncate max-w-[150px] sm:max-w-[200px]">
+              <div className="min-w-0">
+                <h2 className="text-sm font-medium text-[#ededee] leading-tight truncate max-w-[170px] sm:max-w-[280px]">
                   {type === 'character' ? character?.name : group?.name}
                 </h2>
+                <span className="text-[11px] text-silk-400 truncate block mt-0.5">
+                  {chatSubtitle}
+                </span>
               </div>
-              <span className="text-[10px] text-emerald-400 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block shrink-0" />
-                <span className="truncate">{type === 'character' ? (language === 'ru' ? 'В ролевой' : 'In Roleplay') : (language === 'ru' ? 'Групповая сессия' : 'Group Session')}</span>
-              </span>
             </div>
           </div>
-        </div>
 
-        {/* Top Right RP Settings */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={() => setShowSettingsModal(true)}
-            type="button"
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-silk-800"
-            title={t.chatSettings}
-          >
-            <SettingsIcon className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              type="button"
+              className="p-2 text-silk-400 hover:text-[#ededee] rounded-lg hover:bg-silk-850 transition-colors"
+              title={t.chatSettings}
+            >
+              <SettingsIcon className="w-[18px] h-[18px]" strokeWidth={1.6} />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Sticky Activity Strip (visible even when scrolled up in history) */}
       {(isGeneratingScene || (isGenerating && !streamingText && !streamingThought)) && (
-        <div className="relative z-20 px-3 py-1.5 bg-silk-950/90 border-b border-silk-800/80 shrink-0">
-          {isGeneratingScene ? (
-            <ActivityProgressBar
-              compact
-              accent="emerald"
-              language={language}
-              label={sceneStageText || t.sceneGeneratingStage}
-              progress={sceneProgressPct}
-              stepInfo={sceneStepInfo}
-              startedAt={sceneStartedAt}
-              onCancel={() => sceneAbortRef.current?.abort()}
-              cancelLabel={t.cancel}
-            />
-          ) : (
-            <ActivityProgressBar
-              compact
-              accent={restoringLlmNotice ? 'emerald' : 'violet'}
-              language={language}
-              label={restoringLlmNotice ? t.sceneRestoringLlmStage : t.chatPreparingReply}
-              startedAt={botGenStartedAt}
-              onCancel={() => abortControllerRef.current?.abort()}
-              cancelLabel={t.stopGenerating}
-            />
-          )}
+        <div className="relative z-20 px-4 py-1.5 bg-silk-950/90 border-b hairline-border shrink-0">
+          <div className="max-w-[720px] mx-auto">
+            {isGeneratingScene ? (
+              <ActivityProgressBar
+                compact
+                accent="emerald"
+                language={language}
+                label={sceneStageText || t.sceneGeneratingStage}
+                progress={sceneProgressPct}
+                stepInfo={sceneStepInfo}
+                startedAt={sceneStartedAt}
+                onCancel={() => sceneAbortRef.current?.abort()}
+                cancelLabel={t.cancel}
+              />
+            ) : (
+              <ActivityProgressBar
+                compact
+                accent={restoringLlmNotice ? 'emerald' : 'violet'}
+                language={language}
+                label={restoringLlmNotice ? t.sceneRestoringLlmStage : t.chatPreparingReply}
+                startedAt={botGenStartedAt}
+                onCancel={() => abortControllerRef.current?.abort()}
+                cancelLabel={t.stopGenerating}
+              />
+            )}
+          </div>
         </div>
       )}
 
@@ -1863,15 +1872,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onScroll={handleScroll}
         onWheel={(e) => handleUserScrollIntent(e.deltaY)}
         onTouchStart={() => handleUserScrollIntent()}
-        className="relative z-10 flex-1 overflow-y-auto p-4 space-y-4 pb-4"
+        onClick={() => setSelectedMsgId(null)}
+        className="relative z-10 flex-1 overflow-y-auto px-4 py-4 pb-4"
       >
+        <div className="max-w-[720px] mx-auto space-y-4">
         {/* Load older messages button */}
         {hasMoreMessages && (
           <div className="flex justify-center pt-1 pb-2">
             <button
               type="button"
               onClick={triggerLoadOlderMessages}
-              className="px-3.5 py-1.5 rounded-full bg-silk-850/90 hover:bg-silk-800 text-[11px] font-medium text-slate-400 hover:text-violet-300 border border-silk-700/80 transition-colors shadow-sm"
+              className="px-3.5 py-1.5 rounded-lg bg-silk-900 hover:bg-silk-850 text-xs font-medium text-silk-400 hover:text-[#ededee] border hairline-border transition-colors"
             >
               {t.loadOlderMessages} ({totalMessagesCount - displayedMessages.length})
             </button>
@@ -1894,13 +1905,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 (language === 'ru' ? 'Сцена' : 'Scene');
 
               return (
-                <div key={msg.id} className="flex justify-center animate-message-in my-1">
-                  <div className="w-full max-w-md rounded-2xl bg-silk-900/95 border border-silk-700/80 overflow-hidden shadow-lg">
+                <div key={msg.id} className="flex justify-center animate-message-in my-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="w-full max-w-md rounded-2xl bg-silk-900/95 border hairline-border overflow-hidden">
                     {/* Scene Header */}
-                    <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-silk-800/80 bg-silk-950/60">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 border-b hairline-border bg-silk-950/70">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <Camera className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="text-[11px] font-semibold text-slate-200 truncate">{sceneTitle}</span>
+                        <Camera className="w-3.5 h-3.5 theme-accent-text shrink-0" strokeWidth={1.6} />
+                        <span className="text-xs font-medium text-[#ededee] truncate">{sceneTitle}</span>
                         <SceneHelpButton
                           topic="sceneCard"
                           language={language}
@@ -1909,14 +1920,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {assetIds.length > 1 && (
-                          <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-lg bg-silk-800 border border-silk-700 font-mono text-[10px] text-slate-300">
+                          <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-silk-850 border hairline-border font-mono text-[11px] text-silk-300 tabular-nums">
                             <button
                               type="button"
                               disabled={activeIdx <= 0}
                               onClick={() => db.messages.update(msg.id, { activeSceneAssetIndex: activeIdx - 1 })}
                               className="disabled:opacity-30 hover:text-white"
                             >
-                              <ChevronLeft className="w-3 h-3" />
+                              <ChevronLeft className="w-3 h-3" strokeWidth={1.6} />
                             </button>
                             <span>{activeIdx + 1}/{assetIds.length}</span>
                             <button
@@ -1925,7 +1936,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               onClick={() => db.messages.update(msg.id, { activeSceneAssetIndex: activeIdx + 1 })}
                               className="disabled:opacity-30 hover:text-white"
                             >
-                              <ChevronRight className="w-3 h-3" />
+                              <ChevronRight className="w-3 h-3" strokeWidth={1.6} />
                             </button>
                           </div>
                         )}
@@ -1934,14 +1945,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <button
                               type="button"
                               onClick={handleToggleSceneAnchorPin}
-                              className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-medium border transition-colors ${
+                              className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
                                 isPinned
-                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                  : 'bg-silk-800 border-silk-700 text-slate-400 hover:text-white'
+                                  ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/30'
+                                  : 'bg-silk-850 hairline-border text-silk-400 hover:text-[#ededee]'
                               }`}
                               title={isPinned ? t.sceneUnpinAnchorBtn : t.scenePinAnchorBtn}
                             >
-                              {isPinned ? <Pin className="w-3 h-3" /> : <PinOff className="w-3 h-3" />}
+                              {isPinned ? <Pin className="w-3 h-3" strokeWidth={1.6} /> : <PinOff className="w-3 h-3" strokeWidth={1.6} />}
                               <span>{isPinned ? t.sceneAnchorPinnedBadge : t.scenePinAnchorBtn}</span>
                             </button>
                             <SceneHelpButton
@@ -1969,9 +1980,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </button>
                     )}
 
-                    {/* Skipped Incompatible LoRA Notice (when switching base model families) */}
+                    {/* Skipped Incompatible LoRA Notice */}
                     {activeAsset?.skippedLoras && activeAsset.skippedLoras.length > 0 && (
-                      <div className="px-3 py-1.5 border-t border-silk-800/80 bg-amber-500/10 text-[10px] text-amber-200 leading-snug">
+                      <div className="px-3 py-1.5 border-t hairline-border bg-silk-950 text-[11px] text-silk-300 leading-snug">
                         {activeAsset.skippedLoras.map((s) =>
                           t.sceneSkippedLoraNotice
                             .replace('{lora}', `${s.filename} [${s.lora_arch || '?'}]`)
@@ -1980,9 +1991,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </div>
                     )}
 
-                    {/* Inline Progress Bar when regenerating or changing camera angle on this card */}
+                    {/* Inline Progress Bar */}
                     {isGeneratingScene && activeSceneTargetMsgId === msg.id && (
-                      <div className="p-2.5 border-t border-silk-800/80 bg-silk-950/75">
+                      <div className="p-2.5 border-t hairline-border bg-silk-950/75">
                         <ActivityProgressBar
                           compact
                           accent="emerald"
@@ -1998,7 +2009,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     )}
 
                     {/* Action Controls */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-silk-800/80 bg-silk-950/40 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t hairline-border bg-silk-950/40 text-xs">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -2010,9 +2021,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               skipAnalysis: Boolean(session?.sceneState),
                             })
                           }
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-silk-800 hover:bg-silk-700 disabled:opacity-40 text-slate-200 border border-silk-700"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-silk-850 hover:bg-silk-800 disabled:opacity-40 text-silk-200 border hairline-border"
                         >
-                          <RefreshCw className="w-3 h-3" />
+                          <RefreshCw className="w-3 h-3" strokeWidth={1.6} />
                           <span>{t.sceneRegenerateBtn}</span>
                         </button>
                         <button
@@ -2029,11 +2040,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           }}
                           className={`flex items-center gap-1 px-2.5 py-1 rounded-lg disabled:opacity-40 border transition-colors ${
                             angleInputMsgId === msg.id
-                              ? 'bg-emerald-600/20 border-emerald-500/60 text-emerald-200'
-                              : 'bg-silk-800 hover:bg-silk-700 text-emerald-300 border-silk-700'
+                              ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/30'
+                              : 'bg-silk-850 hover:bg-silk-800 text-[#ededee] hairline-border'
                           }`}
                         >
-                          <Camera className="w-3 h-3" />
+                          <Camera className="w-3 h-3" strokeWidth={1.6} />
                           <span>{t.sceneChangeAngleBtn}</span>
                         </button>
                       </div>
@@ -2042,27 +2053,27 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           <a
                             href={activeAsset.imageData}
                             download={`scene-${activeAsset.id}.jpg`}
-                            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-silk-800 hover:bg-silk-700 text-slate-300 hover:text-white border border-silk-700"
+                            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-silk-850 hover:bg-silk-800 text-silk-300 hover:text-[#ededee] border hairline-border"
                             title={t.sceneDownloadBtn}
                           >
-                            <Download className="w-3 h-3" />
+                            <Download className="w-3 h-3" strokeWidth={1.6} />
                             <span>{t.sceneDownloadBtn}</span>
                           </a>
                         )}
                         <button
                           type="button"
                           onClick={() => handleRollback(msg)}
-                          className="p-1 text-slate-400 hover:text-amber-400 rounded hover:bg-silk-800"
+                          className="p-1.5 text-silk-400 hover:text-[#ededee] rounded-lg hover:bg-silk-850"
                           title={t.rollback}
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.6} />
                         </button>
                       </div>
                     </div>
 
                     {/* Inline Camera Angle Presets + Custom Input */}
                     {angleInputMsgId === msg.id && (
-                      <div className="px-3 pb-3 pt-2 border-t border-silk-800/60 bg-silk-950/70 space-y-2">
+                      <div className="px-3 pb-3 pt-2 border-t hairline-border bg-silk-950/75 space-y-2">
                         <div className="flex flex-wrap gap-1.5">
                           {([
                             [t.sceneAngleCloseUp, language === 'ru' ? 'крупный план' : 'close-up portrait'],
@@ -2085,7 +2096,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   skipAnalysis: false,
                                 });
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-silk-800 hover:bg-silk-700 border border-silk-700 text-[11px] text-slate-200 font-medium transition-colors"
+                              className="px-2.5 py-1 rounded-lg bg-silk-850 hover:bg-silk-800 border hairline-border text-[11px] text-silk-200 font-medium transition-colors"
                             >
                               {chipLabel}
                             </button>
@@ -2106,7 +2117,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               }
                             }}
                             placeholder={t.sceneAnglePromptPlaceholder}
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-silk-800 border border-silk-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-silk-900 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/40"
                           />
                           <button
                             type="button"
@@ -2117,9 +2128,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               setAngleInputText('');
                               runSceneGeneration({ perspective: p, targetMsg: msg, skipAnalysis: false });
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium shrink-0"
+                            className="px-2.5 py-1.5 rounded-lg btn-primary disabled:opacity-40 text-xs font-medium shrink-0"
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
                           </button>
                           <button
                             type="button"
@@ -2127,9 +2138,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               setAngleInputMsgId(null);
                               setAngleInputText('');
                             }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+                            className="p-1.5 rounded-lg text-silk-400 hover:text-[#ededee]"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <X className="w-3.5 h-3.5" strokeWidth={1.6} />
                           </button>
                         </div>
                       </div>
@@ -2145,6 +2156,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
             const isEditing = editingMsgId === msg.id;
             const hasVariants = msg.variants.length > 1;
             const isThoughtExpanded = !!expandedThoughts[msg.id];
+            const showActions =
+              isLatestBotMsg ||
+              selectedMsgId === msg.id ||
+              hasVariants ||
+              emotionPickerMsgId === msg.id;
 
             const botChar = !isUser ? allCharacters.find((c) => c.id === msg.senderId) || (type === 'character' ? character : undefined) : undefined;
             // The avatar never changes with emotion: the emotion is shown as a sprite under the text
@@ -2153,11 +2169,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
             return (
               <div
                 key={msg.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isEditing) return;
+                  const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+                  if (sel) return;
+                  setSelectedMsgId((prev) => (prev === msg.id ? null : msg.id));
+                }}
                 className={`flex ${isUser ? 'justify-end' : 'justify-start'} items-end gap-2.5 group ${Date.now() - msg.createdAt < 2500 ? 'animate-message-in' : ''}`}
               >
-              {/* Bot Avatar with Emotion Sprite */}
+              {/* Bot Avatar */}
               {!isUser && (
-                <div className="relative w-8 h-8 rounded-xl overflow-hidden shrink-0 border border-silk-700 bg-silk-800 mb-1">
+                <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0 border hairline-border bg-silk-850 mb-1">
                   <AvatarImage
                     src={botAvatar}
                     alt={msg.senderName}
@@ -2169,15 +2192,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} max-w-[85%] space-y-1`}>
                 {/* Sender Name in group chat */}
                 {!isUser && type === 'group' && (
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-violet-300 ml-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium ml-1" style={{ color: 'var(--theme-accent-light)' }}>
                     <span>{msg.senderName}</span>
                   </div>
                 )}
 
                 {/* Message Bubble Container */}
                 <div
-                  className={`relative p-3.5 border border-silk-800/70 transition-colors ${
-                    isUser ? 'text-slate-100' : 'text-slate-200'
+                  className={`relative px-4 py-3 border hairline-border transition-colors ${
+                    isUser ? 'text-[#ededee]' : 'text-silk-200'
                   }`}
                   style={{
                     backgroundColor: hexToRgba(
@@ -2192,36 +2215,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 >
                   {/* Image attachment if any */}
                   {msg.image && (
-                    <div className="mb-2 rounded-xl overflow-hidden max-h-56 border border-silk-700/60">
+                    <div className="mb-2 rounded-lg overflow-hidden max-h-56 border hairline-border">
                       <img src={msg.image} alt="Attachment" className="w-full h-full object-cover" />
                     </div>
                   )}
 
                   {/* Inner Monologue / Thoughts Box */}
                   {!isUser && activeVariant.thought && (
-                    <div className="mb-2 p-2 rounded-xl bg-silk-950/80 border border-silk-700 text-xs">
+                    <div className="mb-2.5 p-2.5 rounded-lg bg-silk-950/80 border hairline-border text-xs">
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setExpandedThoughts((prev) => ({
                             ...prev,
                             [msg.id]: !prev[msg.id],
-                          }))
-                        }
-                        className="flex items-center justify-between w-full text-[10px] font-semibold uppercase tracking-wider text-violet-400 mb-1"
+                          }));
+                        }}
+                        className="flex items-center justify-between w-full text-xs font-medium text-silk-400 hover:text-[#ededee]"
                       >
-                        <span className="flex items-center gap-1">
-                          <Sparkles className="w-3 h-3" />
+                        <span className="flex items-center gap-1.5">
+                          <Brain className="w-3.5 h-3.5" strokeWidth={1.6} />
                           <span>{t.thinkingBlock}</span>
                         </span>
                         {isThoughtExpanded ? (
-                          <EyeOff className="w-3 h-3" />
+                          <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
                         ) : (
-                          <Eye className="w-3 h-3" />
+                          <Eye className="w-3.5 h-3.5" strokeWidth={1.6} />
                         )}
                       </button>
                       {isThoughtExpanded && (
-                        <p className="text-slate-300 italic text-[11px] leading-relaxed">
+                        <p className="mt-2 pt-2 border-t hairline-border text-silk-300 text-xs leading-relaxed">
                           {activeVariant.thought}
                         </p>
                       )}
@@ -2230,7 +2254,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
                   {/* Message Body or Edit Box */}
                   {isEditing ? (
-                    <div className="space-y-2">
+                    <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
                       <textarea
                         rows={2}
                         ref={(el) => {
@@ -2245,20 +2269,20 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           e.target.style.height = 'auto';
                           e.target.style.height = `${Math.min(e.target.scrollHeight, 260)}px`;
                         }}
-                        className="w-full p-2 bg-silk-950 border border-silk-700 rounded-lg text-xs text-white resize-none"
+                        className="w-full p-2.5 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] resize-none focus:outline-none focus:border-white/30"
                       />
                       <div className="flex justify-end gap-1.5">
                         <button
                           onClick={() => setEditingMsgId(null)}
                           type="button"
-                          className="px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                          className="px-2.5 py-1 text-xs text-silk-400 hover:text-[#ededee]"
                         >
                           {t.cancelEdit}
                         </button>
                         <button
                           onClick={() => handleSaveEdit(msg)}
                           type="button"
-                          className="px-3 py-1 bg-violet-600 hover:bg-violet-500 text-white rounded text-[11px] font-medium"
+                          className="px-3 py-1 btn-primary rounded-lg text-xs font-medium"
                         >
                           {isUser ? t.saveEdit : t.saveBotEdit}
                         </button>
@@ -2270,17 +2294,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </div>
                   )}
 
-                  {/* Emotion Sprite Image (displayed below message text without raw emotion text) */}
+                  {/* Emotion Sprite Image */}
                   {!isUser && (() => {
                     const sprite = getEmotionSprite(msg.senderId, activeVariant.emotion || msg.emotion);
                     if (!sprite || !sprite.avatar) return null;
                     return (
-                      <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center">
-                        <div className="relative rounded-xl overflow-hidden border border-silk-700 bg-black/40">
+                      <div className="mt-3 pt-2.5 border-t hairline-border flex items-center">
+                        <div className="relative rounded-lg overflow-hidden border hairline-border bg-black/40">
                           <img
                             src={sprite.avatar}
                             alt=""
-                            className="max-h-48 max-w-[200px] w-auto h-auto object-contain rounded-xl block"
+                            className="max-h-48 max-w-[200px] w-auto h-auto object-contain rounded-lg block"
                           />
                         </div>
                       </div>
@@ -2288,31 +2312,36 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   })()}
                 </div>
 
-                {/* Message Action Bar (Rollback, Edit, Copy, Wand, Carousel) */}
+                {/* Message Action Bar (Visible on latest, active carousel, hover, or tapped) */}
                 <div
-                  className={`flex items-center gap-1 text-[11px] text-slate-400 px-1 ${
+                  onClick={(e) => e.stopPropagation()}
+                  className={`${
+                    showActions ? 'flex' : 'hidden group-hover:flex'
+                  } items-center gap-1 text-[11px] text-silk-400 px-1 pt-0.5 ${
                     isUser ? 'flex-row-reverse' : 'flex-row'
                   }`}
                 >
-                  {/* Variant Carousel Pagination (for bot responses) */}
+                  {/* Variant Carousel Pagination */}
                   {!isUser && hasVariants && (
-                    <div className="flex items-center gap-1 mr-2 px-1.5 py-0.5 rounded-lg bg-silk-900/80 border border-silk-800 font-mono text-[10px]">
+                    <div className="flex items-center gap-1 mr-1.5 px-1.5 py-0.5 rounded-md bg-silk-900 border hairline-border font-mono text-[11px] tabular-nums">
                       <button
+                        type="button"
                         onClick={() => handleVariantSwitch(msg, -1)}
                         disabled={msg.activeVariantIndex === 0}
-                        className="disabled:opacity-20 hover:text-white"
+                        className="disabled:opacity-20 hover:text-[#ededee]"
                       >
-                        <ChevronLeft className="w-3 h-3" />
+                        <ChevronLeft className="w-3 h-3" strokeWidth={1.6} />
                       </button>
                       <span>
                         {msg.activeVariantIndex + 1}/{msg.variants.length}
                       </span>
                       <button
+                        type="button"
                         onClick={() => handleVariantSwitch(msg, 1)}
                         disabled={msg.activeVariantIndex === msg.variants.length - 1}
-                        className="disabled:opacity-20 hover:text-white"
+                        className="disabled:opacity-20 hover:text-[#ededee]"
                       >
-                        <ChevronRight className="w-3 h-3" />
+                        <ChevronRight className="w-3 h-3" strokeWidth={1.6} />
                       </button>
                     </div>
                   )}
@@ -2321,10 +2350,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     onClick={() => handleRollback(msg)}
                     type="button"
-                    className="p-1 hover:text-amber-400 rounded hover:bg-silk-800"
+                    className="p-1.5 hover:text-[#ededee] rounded-md hover:bg-silk-850"
                     title={t.rollback}
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.6} />
                   </button>
 
                   {/* Edit: Available for user message or ONLY the very latest bot message */}
@@ -2332,10 +2361,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <button
                       onClick={() => handleStartEdit(msg)}
                       type="button"
-                      className="p-1 hover:text-violet-400 rounded hover:bg-silk-800"
+                      className="p-1.5 hover:text-[#ededee] rounded-md hover:bg-silk-850"
                       title={t.editMessage}
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
                   )}
 
@@ -2343,17 +2372,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     onClick={() => handleCopy(msg)}
                     type="button"
-                    className="p-1 hover:text-white rounded hover:bg-silk-800"
+                    className="p-1.5 hover:text-[#ededee] rounded-md hover:bg-silk-850"
                     title={t.copyMessage}
                   >
                     {copiedId === msg.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className="w-3.5 h-3.5 theme-accent-text" strokeWidth={1.75} />
                     ) : (
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
                     )}
                   </button>
 
-                  {/* Bot-specific actions: Wand & Regenerate (ONLY on latest bot message) */}
+                  {/* Bot-specific actions */}
                   {!isUser && (
                     <>
                       {isLatestBotMsg && (
@@ -2363,10 +2392,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             setGuidedRegenPrompt('');
                           }}
                           type="button"
-                          className="p-1 hover:text-violet-400 rounded hover:bg-silk-800"
+                          className="p-1.5 hover:text-[#ededee] rounded-md hover:bg-silk-850"
                           title={t.magicWandBot}
                         >
-                          <Wand2 className="w-3.5 h-3.5" />
+                          <Wand2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                         </button>
                       )}
 
@@ -2379,16 +2408,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             <button
                               onClick={() => setEmotionPickerMsgId(emotionPickerMsgId === msg.id ? null : msg.id)}
                               type="button"
-                              className={`p-1 rounded transition-colors ${
-                                emotionPickerMsgId === msg.id ? 'text-violet-400 bg-silk-800' : 'hover:text-violet-400 hover:bg-silk-800'
+                              className={`p-1.5 rounded-md transition-colors ${
+                                emotionPickerMsgId === msg.id
+                                  ? 'text-[#ededee] bg-silk-850'
+                                  : 'hover:text-[#ededee] hover:bg-silk-850'
                               }`}
                               title={language === 'ru' ? 'Выбрать эмоцию' : 'Choose Emotion'}
                             >
-                              <Smile className="w-3.5 h-3.5" />
+                              <Smile className="w-3.5 h-3.5" strokeWidth={1.6} />
                             </button>
 
                             {emotionPickerMsgId === msg.id && (
-                              <div className="absolute left-0 bottom-full mb-2 z-30 p-2 bg-silk-900 border border-silk-700 rounded-xl flex items-center gap-2 animate-fade-in max-w-xs overflow-x-auto no-scrollbar">
+                              <div className="absolute left-0 bottom-full mb-2 z-30 p-2 bg-silk-900 border hairline-border rounded-xl flex items-center gap-2 animate-fade-in max-w-xs overflow-x-auto no-scrollbar shadow-xl">
                                 <button
                                   type="button"
                                   onClick={async () => {
@@ -2403,7 +2434,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                     });
                                     setEmotionPickerMsgId(null);
                                   }}
-                                  className="px-2 py-1 rounded-lg bg-silk-800 text-[10px] text-slate-400 hover:text-white shrink-0"
+                                  className="px-2 py-1 rounded-md bg-silk-850 text-[11px] text-silk-400 hover:text-[#ededee] shrink-0"
                                 >
                                   {language === 'ru' ? 'Без картинки' : 'None'}
                                 </button>
@@ -2423,7 +2454,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                       });
                                       setEmotionPickerMsgId(null);
                                     }}
-                                    className="relative w-8 h-8 rounded-lg overflow-hidden border border-silk-700 hover:border-violet-500 shrink-0 bg-silk-800 transition-transform active:scale-90"
+                                    className="relative w-8 h-8 rounded-lg overflow-hidden border hairline-border hover:border-white/40 shrink-0 bg-silk-850"
                                     title={e.label || e.name}
                                   >
                                     <img src={e.avatar} alt={e.label || e.name} className="w-full h-full object-cover" />
@@ -2439,10 +2470,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <button
                           onClick={() => handleRegenerate(msg)}
                           type="button"
-                          className="p-1 hover:text-white rounded hover:bg-silk-800"
+                          className="p-1.5 hover:text-[#ededee] rounded-md hover:bg-silk-850"
                           title={t.regenerate}
                         >
-                          <RefreshCw className="w-3.5 h-3.5" />
+                          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.6} />
                         </button>
                       )}
                     </>
@@ -2457,7 +2488,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         {/* Live Streaming Bubble */}
         {isGenerating && streamingSender && (
           <div className="flex justify-start items-end gap-2.5 animate-fade-in">
-            <div className="relative w-8 h-8 rounded-xl overflow-hidden shrink-0 border border-silk-700 bg-silk-800 mb-1">
+            <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0 border hairline-border bg-silk-850 mb-1">
               <AvatarImage
                 src={streamingSender.avatar}
                 alt={streamingSender.name}
@@ -2466,12 +2497,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
             <div className="flex flex-col items-start max-w-[85%] space-y-1">
               {type === 'group' && (
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-violet-300 ml-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium ml-1" style={{ color: 'var(--theme-accent-light)' }}>
                   <span>{streamingSender.name}</span>
                 </div>
               )}
               <div
-                className="p-3.5 border border-silk-800/70 text-slate-200"
+                className="px-4 py-3 border hairline-border text-silk-200"
                 style={{
                   backgroundColor: hexToRgba(currentTheme.bubbleBotBg, currentTheme.bubbleOpacity),
                   borderRadius: `${currentTheme.bubbleRadius}px`,
@@ -2481,12 +2512,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 }}
               >
                 {streamingThought && (
-                  <div className="mb-2 p-2 rounded-xl bg-silk-950/80 border border-silk-700 text-xs">
-                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                      <Sparkles className="w-3 h-3" />
+                  <div className="mb-2.5 p-2.5 rounded-lg bg-silk-950/80 border hairline-border text-xs">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-silk-400 mb-1">
+                      <Brain className="w-3.5 h-3.5" strokeWidth={1.6} />
                       <span>{t.thinkingBlock}</span>
                     </div>
-                    <p className="text-slate-300 italic text-[11px] leading-relaxed">
+                    <p className="text-silk-300 text-xs leading-relaxed">
                       {streamingThought}
                     </p>
                   </div>
@@ -2505,7 +2536,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 ) : (
                   <div className="whitespace-pre-wrap break-words" style={{ lineHeight: lineHeightStyle }}>
                     {formatMessageText(streamingText || '...')}
-                    <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-slate-300 align-middle" />
+                    <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-silk-300 align-middle" />
                   </div>
                 )}
 
@@ -2514,12 +2545,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   const sprite = getEmotionSprite(streamingSender.id, streamingEmotion || undefined);
                   if (!sprite || !sprite.avatar) return null;
                   return (
-                    <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center">
-                      <div className="relative rounded-xl overflow-hidden border border-silk-700 bg-black/40">
+                    <div className="mt-3 pt-2.5 border-t hairline-border flex items-center">
+                      <div className="relative rounded-lg overflow-hidden border hairline-border bg-black/40">
                         <img
                           src={sprite.avatar}
                           alt=""
-                          className="max-h-48 max-w-[200px] w-auto h-auto object-contain rounded-xl block"
+                          className="max-h-48 max-w-[200px] w-auto h-auto object-contain rounded-lg block"
                         />
                       </div>
                     </div>
@@ -2549,6 +2580,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         )}
 
         <div ref={messagesEndRef} />
+        </div>
       </div>
 
       {/* Floating Scroll-to-Bottom Arrow Button */}
@@ -2559,141 +2591,115 @@ export const ChatView: React.FC<ChatViewProps> = ({
             setShowScrollBottom(false);
           }}
           type="button"
-          className="absolute right-5 bottom-20 z-30 p-2.5 rounded-full bg-silk-900 hover:bg-silk-800 text-slate-300 hover:text-white border border-silk-700 transition-colors animate-fade-in active:scale-95 flex items-center justify-center group"
+          className="absolute right-5 bottom-24 z-30 p-2.5 rounded-full bg-silk-900 hover:bg-silk-850 text-silk-300 hover:text-[#ededee] border hairline-border transition-colors animate-fade-in flex items-center justify-center"
           title={t.scrollToBottomLabel}
         >
-          <ArrowDown className="w-4 h-4 group-hover:translate-y-0.5 transition-transform" />
+          <ArrowDown className="w-4 h-4" strokeWidth={1.6} />
         </button>
       )}
 
       {/* Slash Command Autocomplete Menu */}
       {showSlashMenu && matchingSlashCommands.length > 0 && (
-        <div className="relative z-20 mx-4 mb-2 bg-silk-900 border border-silk-700 rounded-2xl overflow-hidden animate-slide-up text-xs">
-          <div className="p-2.5 font-semibold text-[11px] uppercase tracking-wider text-slate-400 border-b border-silk-800">
-            {t.slashCommandHeader}
+        <div className="relative z-20 px-4 mb-2">
+          <div className="max-w-[720px] mx-auto bg-silk-900 border hairline-border rounded-2xl overflow-hidden animate-slide-up text-xs shadow-xl">
+            <div className="px-3.5 py-2 font-medium text-xs text-silk-400 border-b hairline-border">
+              {t.slashCommandHeader}
+            </div>
+            {matchingSlashCommands.includes('/scene') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/scene')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/scene</span>
+                <span className="text-silk-400 text-xs truncate">{t.slashSceneDesc}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/wand') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/wand')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/wand</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdWand}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/continue') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/continue')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/continue</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdContinue}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/summary') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/summary')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/summary</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdSummary}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/action') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/action')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/action</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdAction}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/memory') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/memory')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/memory</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdMemory}</span>
+              </button>
+            )}
+            {matchingSlashCommands.includes('/reset') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/reset')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono text-rose-400 font-medium">/reset</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdReset}</span>
+              </button>
+            )}
           </div>
-          {matchingSlashCommands.includes('/scene') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/scene')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-emerald-400 font-semibold shrink-0">/scene</span>
-              <span className="text-slate-400 text-[11px] truncate">{t.slashSceneDesc}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/wand') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/wand')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-violet-400 font-semibold shrink-0">/wand</span>
-              <span className="text-slate-400 text-[11px] truncate">{t.cmdWand}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/continue') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/continue')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-violet-400 font-semibold">/continue</span>
-              <span className="text-slate-400 text-[11px]">{t.cmdContinue}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/summary') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/summary')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-emerald-400 font-semibold">/summary</span>
-              <span className="text-slate-400 text-[11px]">{t.cmdSummary}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/action') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/action')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-rose-400 font-semibold">/action</span>
-              <span className="text-slate-400 text-[11px]">{t.cmdAction}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/memory') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/memory')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-sky-400 font-semibold">/memory</span>
-              <span className="text-slate-400 text-[11px]">{t.cmdMemory}</span>
-            </button>
-          )}
-          {matchingSlashCommands.includes('/reset') && (
-            <button
-              onClick={() => handleSelectSlashCommand('/reset')}
-              type="button"
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-silk-800 text-left text-slate-200"
-            >
-              <span className="font-mono text-red-400 font-semibold">/reset</span>
-              <span className="text-slate-400 text-[11px]">{t.cmdReset}</span>
-            </button>
-          )}
         </div>
       )}
 
       {/* Attached image preview banner */}
       {attachedImage && (
-        <div className="relative z-20 mx-4 mb-2 flex items-center gap-2 p-2 rounded-xl bg-silk-900 border border-silk-700">
-          <img src={attachedImage} alt="Preview" className="w-10 h-10 rounded-lg object-cover" />
-          <span className="text-xs text-slate-300 flex-1 truncate">Photo attached for AI vision</span>
-          <button
-            onClick={() => setAttachedImage(null)}
-            type="button"
-            className="p-1 text-slate-400 hover:text-white"
-          >
-            <X className="w-4 h-4" />
-          </button>
+        <div className="relative z-20 px-4 mb-2">
+          <div className="max-w-[720px] mx-auto flex items-center gap-2.5 p-2 rounded-xl bg-silk-900 border hairline-border">
+            <img src={attachedImage} alt="Preview" className="w-10 h-10 rounded-lg object-cover shrink-0" />
+            <span className="text-xs text-silk-300 flex-1 truncate">{t.attachImage}</span>
+            <button
+              onClick={() => setAttachedImage(null)}
+              type="button"
+              className="p-1.5 text-silk-400 hover:text-[#ededee] rounded-lg"
+            >
+              <X className="w-4 h-4" strokeWidth={1.6} />
+            </button>
+          </div>
         </div>
       )}
 
       {/* 3. Bottom Chat Input Bar */}
-      <div className="relative z-20 p-3 bg-silk-900/90 backdrop-blur-xl border-t border-silk-800/80">
-        <div className="flex items-center gap-2 max-w-xl mx-auto">
-          {/* Photo attach button */}
-          <label className="p-2.5 text-slate-400 hover:text-white rounded-xl hover:bg-silk-800 cursor-pointer shrink-0">
-            <ImageIcon className="w-5 h-5" />
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const r = new FileReader();
-                r.onload = (ev) => setAttachedImage(ev.target?.result as string);
-                r.readAsDataURL(file);
-                e.target.value = '';
-              }}
-              className="hidden"
-            />
-          </label>
-
-          {/* Group Chat: Robot icon to select speaker or converse */}
-          {type === 'group' && (
-            <button
-              onClick={() => setShowSpeakerModal(true)}
-              type="button"
-              className="p-2.5 text-violet-400 hover:text-violet-300 rounded-xl hover:bg-silk-800 shrink-0"
-              title={t.robotIcon}
-            >
-              <Bot className="w-5 h-5" />
-            </button>
-          )}
-
-          {/* Auto-expanding Textarea */}
+      <div className="relative z-20 px-3 sm:px-4 py-2.5 pb-safe bg-silk-900/95 border-t hairline-border shrink-0">
+        <div className="max-w-[720px] mx-auto bg-silk-950 border border-white/20 focus-within:border-white/45 transition-colors">
+          {/* Full-width Auto-expanding Textarea */}
           <textarea
             ref={textareaRef}
             rows={1}
@@ -2706,50 +2712,105 @@ export const ChatView: React.FC<ChatViewProps> = ({
               }
             }}
             placeholder={t.chatInputPlaceholder}
-            className="flex-1 min-w-0 px-4 py-2.5 bg-silk-800 border border-silk-700/80 rounded-2xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500 resize-none max-h-48 overflow-y-auto leading-relaxed break-words whitespace-pre-wrap"
+            className="w-full px-3 pt-2.5 pb-1.5 min-h-[40px] bg-transparent text-sm text-[#ededee] placeholder-silk-500 focus:outline-none resize-none max-h-40 overflow-y-auto leading-snug break-words whitespace-pre-wrap"
           />
 
-          {/* Send or Stop button */}
-          {isGenerating ? (
-            <button
-              onClick={() => abortControllerRef.current?.abort()}
-              type="button"
-              className="px-3.5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-2xl text-xs font-semibold shrink-0 shadow-md"
-            >
-              {t.stopGenerating}
-            </button>
-          ) : isGeneratingScene ? (
-            <button
-              onClick={() => sceneAbortRef.current?.abort()}
-              type="button"
-              className="px-3.5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-2xl text-xs font-semibold shrink-0 shadow-md"
-            >
-              {t.cancel}
-            </button>
-          ) : (
-            <button
-              onClick={handleSendMessage}
-              disabled={!inputText.trim() && !attachedImage}
-              type="button"
-              className="p-2.5 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white rounded-2xl shadow-md shrink-0 active:scale-95 transition-all"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          )}
+          {/* Compact Bottom Toolbar */}
+          <div className="flex items-center justify-between gap-2 px-2 py-1.5 border-t hairline-border bg-silk-900/40">
+            <div className="flex items-center gap-1.5">
+              {/* Unified Slash Command Keycap Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSlashMenu((prev) => !prev);
+                  textareaRef.current?.focus();
+                }}
+                title={t.slashMenuButton}
+                className={`h-8 w-8 shrink-0 border flex items-center justify-center font-mono text-xs transition-colors ${
+                  showSlashMenu
+                    ? 'theme-accent-bg border-white/40 text-[var(--theme-on-accent)]'
+                    : 'bg-silk-900 hairline-border text-silk-400 hover:text-[#ededee] hover:bg-silk-850'
+                }`}
+              >
+                /
+              </button>
+
+              {/* Photo attach button */}
+              <label
+                title={t.attachImage}
+                className="h-8 w-8 shrink-0 bg-silk-900 border hairline-border flex items-center justify-center text-silk-400 hover:text-[#ededee] hover:bg-silk-850 cursor-pointer transition-colors"
+              >
+                <ImageIcon className="w-4 h-4" strokeWidth={1.6} />
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const r = new FileReader();
+                    r.onload = (ev) => setAttachedImage(ev.target?.result as string);
+                    r.readAsDataURL(file);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+
+              {/* Group Chat: Robot icon to select speaker or converse */}
+              {type === 'group' && (
+                <button
+                  onClick={() => setShowSpeakerModal(true)}
+                  type="button"
+                  className="h-8 w-8 shrink-0 bg-silk-900 border hairline-border flex items-center justify-center text-silk-300 hover:text-[#ededee] hover:bg-silk-850 transition-colors"
+                  title={t.robotIcon}
+                >
+                  <Bot className="w-4 h-4" strokeWidth={1.6} />
+                </button>
+              )}
+            </div>
+
+            {/* Right Primary Action: Send / Stop / Cancel */}
+            {isGenerating ? (
+              <button
+                onClick={() => abortControllerRef.current?.abort()}
+                type="button"
+                className="h-8 px-3 bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium shrink-0 transition-colors"
+              >
+                {t.stopGenerating}
+              </button>
+            ) : isGeneratingScene ? (
+              <button
+                onClick={() => sceneAbortRef.current?.abort()}
+                type="button"
+                className="h-8 px-3 bg-silk-850 hover:bg-silk-800 border border-white/25 text-[#ededee] text-xs font-medium shrink-0 transition-colors"
+              >
+                {t.cancel}
+              </button>
+            ) : (
+              <button
+                onClick={handleSendMessage}
+                disabled={!inputText.trim() && !attachedImage}
+                type="button"
+                className="h-8 px-3 btn-primary disabled:opacity-35 shrink-0 flex items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,opacity,transform]"
+              >
+                <Send className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* User Ghostwriter Wand Modal */}
       {showUserWandModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-md bg-silk-900 border border-silk-700 rounded-2xl p-4 space-y-3">
+          <div className="w-full max-w-md bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Wand2 className="w-4 h-4 text-violet-400" />
-                <h3 className="font-semibold text-sm text-white">{t.ghostwriterTitle}</h3>
+                <Wand2 className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
+                <h3 className="font-medium text-sm text-[#ededee]">{t.ghostwriterTitle}</h3>
               </div>
-              <button onClick={closeWandModal} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
+              <button onClick={closeWandModal} className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg">
+                <X className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
 
@@ -2759,7 +2820,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onChange={(e) => setUserWandPrompt(e.target.value)}
               placeholder={t.ghostwriterPromptPlaceholder}
               disabled={isWandGenerating}
-              className="w-full px-3 py-2 bg-silk-800 border border-silk-700 rounded-xl text-xs text-white resize-none disabled:opacity-60"
+              className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] resize-none disabled:opacity-60 focus:outline-none focus:border-white/30"
               autoFocus
             />
 
@@ -2774,11 +2835,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
 
             {(isWandGenerating || wandPreview) && (
-              <div className="max-h-56 overflow-y-auto px-3 py-2 bg-silk-800/60 border border-silk-700 rounded-xl text-sm text-slate-100 whitespace-pre-wrap leading-relaxed">
+              <div className="max-h-56 overflow-y-auto px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-sm text-[#ededee] whitespace-pre-wrap leading-relaxed">
                 {wandPreview || (
-                  <span className="text-slate-500 text-xs">{language === 'ru' ? 'Ожидание первого слова...' : 'Waiting for the first words...'}</span>
+                  <span className="text-silk-500 text-xs">{language === 'ru' ? 'Ожидание первого слова...' : 'Waiting for the first words...'}</span>
                 )}
-                {isWandGenerating && <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-slate-300" />}
+                {isWandGenerating && <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-silk-300" />}
               </div>
             )}
 
@@ -2787,9 +2848,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <button
                   onClick={() => wandAbortRef.current?.abort()}
                   type="button"
-                  className="flex items-center gap-1.5 px-4 py-1.5 bg-silk-700 hover:bg-silk-600 text-white rounded-xl text-xs font-semibold"
+                  className="flex items-center gap-1.5 px-4 py-1.5 bg-silk-800 hover:bg-silk-700 text-[#ededee] rounded-lg text-xs font-medium"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" strokeWidth={1.6} />
                   <span>{language === 'ru' ? 'Стоп' : 'Stop'}</span>
                 </button>
               ) : (
@@ -2797,7 +2858,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     onClick={closeWandModal}
                     type="button"
-                    className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                    className="px-3 py-1.5 text-xs text-silk-400 hover:text-[#ededee]"
                   >
                     {t.cancel}
                   </button>
@@ -2805,7 +2866,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <button
                       onClick={handleExecuteUserWand}
                       type="button"
-                      className="px-3 py-1.5 text-xs text-slate-200 border border-silk-700 hover:border-violet-500 rounded-xl"
+                      className="px-3 py-1.5 text-xs text-silk-200 border hairline-border hover:border-white/25 rounded-lg"
                     >
                       {language === 'ru' ? 'Ещё вариант' : 'Another version'}
                     </button>
@@ -2813,9 +2874,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <button
                     onClick={wandPreview ? applyWandPreview : handleExecuteUserWand}
                     type="button"
-                    className="flex items-center gap-1.5 px-4 py-1.5 bg-violet-600 hover:bg-violet-500 border border-white/10 text-white rounded-xl text-xs font-semibold"
+                    className="flex items-center gap-1.5 px-4 py-1.5 btn-primary rounded-lg text-xs font-medium"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Wand2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                     <span>{wandPreview ? t.applyToInput : (language === 'ru' ? 'Сформулировать' : 'Generate')}</span>
                   </button>
                 </>
@@ -2828,17 +2889,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Guided Bot Regeneration Modal */}
       {guidedRegenTargetMsgId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-sm bg-silk-900 border border-silk-700 rounded-2xl p-4 space-y-3">
+          <div className="w-full max-w-sm bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Wand2 className="w-4 h-4 text-violet-400" />
-                <h3 className="font-semibold text-sm text-white">{t.guidedRegenTitle}</h3>
+                <Wand2 className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
+                <h3 className="font-medium text-sm text-[#ededee]">{t.guidedRegenTitle}</h3>
               </div>
               <button
                 onClick={() => setGuidedRegenTargetMsgId(null)}
-                className="text-slate-400 hover:text-white"
+                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
 
@@ -2847,7 +2908,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               value={guidedRegenPrompt}
               onChange={(e) => setGuidedRegenPrompt(e.target.value)}
               placeholder={t.guidedRegenPlaceholder}
-              className="w-full px-3 py-2 bg-silk-800 border border-silk-700 rounded-xl text-xs text-white resize-none"
+              className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] resize-none focus:outline-none focus:border-white/30"
               autoFocus
             />
 
@@ -2855,7 +2916,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <button
                 onClick={() => setGuidedRegenTargetMsgId(null)}
                 type="button"
-                className="px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                className="px-3 py-1.5 text-xs text-silk-400 hover:text-[#ededee]"
               >
                 {t.cancel}
               </button>
@@ -2868,7 +2929,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   setGuidedRegenTargetMsgId(null);
                 }}
                 type="button"
-                className="px-4 py-1.5 bg-violet-600 hover:bg-violet-500 border border-white/10 text-white rounded-xl text-xs font-semibold"
+                className="px-4 py-1.5 btn-primary rounded-lg text-xs font-medium"
               >
                 {t.regenerate}
               </button>
@@ -2880,14 +2941,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Group Next Speaker Selector Modal */}
       {showSpeakerModal && type === 'group' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-xs bg-silk-900 border border-silk-700 rounded-2xl p-4 space-y-3">
+          <div className="w-full max-w-xs bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-white">{t.nextSpeakerModalTitle}</h3>
+              <h3 className="font-medium text-sm text-[#ededee]">{t.nextSpeakerModalTitle}</h3>
               <button
                 onClick={() => setShowSpeakerModal(false)}
-                className="text-slate-400 hover:text-white"
+                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
 
@@ -2902,17 +2963,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       runBotGeneration(c);
                     }}
                     type="button"
-                    className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-silk-850 hover:bg-silk-800 border border-silk-800 text-left text-xs text-slate-200"
+                    className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-silk-950 hover:bg-silk-850 border hairline-border text-left text-xs text-silk-200"
                   >
-                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-silk-800 shrink-0">
+                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-silk-850 shrink-0">
                       <AvatarImage src={c.avatar} alt={c.name} className="w-full h-full object-cover" />
                     </div>
-                    <span className="font-semibold truncate flex-1">{c.name}</span>
-                    <CornerDownRight className="w-3.5 h-3.5 text-slate-500" />
+                    <span className="font-medium truncate flex-1">{c.name}</span>
+                    <CornerDownRight className="w-3.5 h-3.5 text-silk-500" strokeWidth={1.6} />
                   </button>
                 ))}
               {allCharacters.filter((c) => group?.characterIds.includes(c.id) && c.id !== session?.personaId).length === 0 && (
-                <div className="text-center py-4 text-xs text-slate-400">
+                <div className="text-center py-4 text-xs text-silk-400">
                   {language === 'ru' ? 'Все персонажи группы выбраны как персона' : 'All group members are chosen as persona'}
                 </div>
               )}
@@ -2924,14 +2985,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Scene Summary Modal (/summary) */}
       {summaryModalText && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-sm bg-silk-900 border border-silk-700 rounded-2xl p-4 space-y-3">
+          <div className="w-full max-w-sm bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-white">{t.summaryModalTitle}</h3>
+              <h3 className="font-medium text-sm text-[#ededee]">{t.summaryModalTitle}</h3>
               <button
                 onClick={() => setSummaryModalText(null)}
-                className="text-slate-400 hover:text-white"
+                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
             {isSummarizing ? (
@@ -2942,7 +3003,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 startedAt={summaryStartedAt}
               />
             ) : (
-              <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto">
+              <div className="text-xs text-silk-300 leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto">
                 {summaryModalText}
               </div>
             )}
@@ -2950,7 +3011,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <button
                 onClick={() => setSummaryModalText(null)}
                 type="button"
-                className="px-4 py-1.5 bg-violet-600 hover:bg-violet-500 text-white rounded-xl text-xs font-medium"
+                className="px-4 py-1.5 btn-primary rounded-lg text-xs font-medium"
               >
                 {t.close}
               </button>
@@ -2988,16 +3049,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Fullscreen Scene Lightbox Modal */}
       {lightboxAsset && (
         <div
-          className="fixed inset-0 z-50 flex flex-col bg-black/95 p-3 sm:p-6"
+          className="fixed inset-0 z-50 flex flex-col bg-black/95 p-4 sm:p-6"
           onClick={() => setLightboxAsset(null)}
         >
-          <div className="flex items-center justify-between gap-2 pb-2" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between gap-2 pb-3" onClick={(e) => e.stopPropagation()}>
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-white truncate">
+              <div className="text-xs font-medium text-[#ededee] truncate">
                 {lightboxAsset.asset.perspective || (language === 'ru' ? 'Сцена' : 'Scene')}
               </div>
               {lightboxAsset.asset.modelUsed && (
-                <div className="text-[10px] font-mono text-slate-400 truncate">
+                <div className="text-[11px] font-mono text-silk-400 truncate">
                   {lightboxAsset.asset.modelUsed} ({lightboxAsset.asset.backendUsed})
                 </div>
               )}
@@ -3006,17 +3067,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <a
                 href={lightboxAsset.asset.imageData}
                 download={`scene-${lightboxAsset.asset.id}.jpg`}
-                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-silk-800 hover:bg-silk-700 text-xs text-white border border-silk-700"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-silk-850 hover:bg-silk-800 text-xs text-[#ededee] border hairline-border"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>{t.sceneDownloadBtn}</span>
               </a>
               <button
                 type="button"
                 onClick={() => setLightboxAsset(null)}
-                className="p-2 rounded-xl bg-silk-800 hover:bg-silk-700 text-slate-300 hover:text-white"
+                className="p-2 rounded-lg bg-silk-850 hover:bg-silk-800 text-silk-300 hover:text-[#ededee]"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
           </div>
@@ -3034,7 +3095,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           {lightboxAsset.asset.prompt && (
             <div
-              className="mt-2 p-2.5 rounded-xl bg-silk-900/90 border border-silk-800 text-[10px] font-mono text-slate-400 max-h-24 overflow-y-auto"
+              className="mt-3 p-3 rounded-xl bg-silk-900 border hairline-border text-[11px] font-mono text-silk-400 max-h-24 overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               {lightboxAsset.asset.prompt}

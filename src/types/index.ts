@@ -264,6 +264,10 @@ export interface AppSettings {
   /** Name the AI should use for the person chatting when no persona is selected for the chat. */
   userName?: string;
   localHubUrl?: string;
+  /** Automatically check GitHub Releases for app updates on startup. */
+  autoCheckUpdates?: boolean;
+  /** Timestamp of the last GitHub update check. */
+  lastUpdateCheckAt?: number;
   /** Marks one-time default migrations that were already applied to this install. */
   themeMigration?: string;
   /** Last opened 1-on-1 or group chat to auto-restore on launch. */

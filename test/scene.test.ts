@@ -1441,7 +1441,7 @@ test('themePersistence: prevents message appearance reset on chat entry when use
   assert.equal(sanitized.bubbleRadius, 28);
   assert.equal(sanitized.bubbleOpacity, 0.3);
   assert.equal(sanitized.fontSize, DEFAULT_THEME.fontSize);
-  assert.equal(sanitized.fontFamily, 'sans');
+  assert.equal(sanitized.fontFamily, DEFAULT_THEME.fontFamily);
   assert.equal(sanitized.lineHeight, 'relaxed');
 
   // hexToRgba keeps text opaque while applying bubble translucency to background only

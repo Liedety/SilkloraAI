@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from hub import context, gguf, hardware, planner, sanitize, store  # noqa: E402
+from hub import context, gguf, hardware, planner, sanitize, store, updates  # noqa: E402
 from hub import engine as engine_mod  # noqa: E402
 from hub.hardware import GIB, build_profile  # noqa: E402
 
@@ -382,6 +382,85 @@ class HardwareAndEngineWarningTests(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertNotIn("cpu_only_with_gpu", used["warnings"])
         self.assertIn("fallback_settings", used["warnings"])
+
+
+class TestHubDiscoveryAndUpdates(unittest.TestCase):
+    def test_candidate_extracts_card_metadata_and_tolerates_sparse_items(self):
+        rich = store._candidate({
+            "id": "bartowski/Qwen3-8B-GGUF",
+            "downloads": 125000,
+            "likes": 430,
+            "pipeline_tag": "text-generation",
+            "lastModified": "2026-11-20T12:00:00Z",
+            "gguf": {"total": 8_000_000_000, "architecture": "qwen3", "context_length": 40960},
+            "tags": ["gguf", "en", "ru", "license:apache-2.0", "base_model:quantized:Qwen/Qwen3-8B"],
+            "cardData": {"license": "apache-2.0", "language": ["en", "ru"], "base_model": "Qwen/Qwen3-8B"},
+        })
+        self.assertEqual(rich["author"], "bartowski")
+        self.assertEqual(rich["license"], "apache-2.0")
+        self.assertEqual(rich["languages"], ["en", "ru"])
+        self.assertEqual(rich["base_model"], "Qwen/Qwen3-8B")
+        self.assertEqual(rich["author_url"], "https://huggingface.co/bartowski")
+        self.assertEqual(rich["repo_url"], "https://huggingface.co/bartowski/Qwen3-8B-GGUF")
+
+        sparse = store._candidate({"id": "someone/TestModel-GGUF"})
+        self.assertEqual(sparse["license"], "")
+        self.assertEqual(sparse["languages"], [])
+        self.assertEqual(sparse["base_model"], "")
+
+    def test_clean_readme_strips_frontmatter_badges_html_and_truncates(self):
+        raw = (
+            "---\nlicense: apache-2.0\ntags:\n  - gguf\n---\n\n"
+            "<!-- comment -->\n"
+            "[![Banner](https://img.shields.io/badge/hf-test-blue)](https://huggingface.co)\n"
+            "<div align=\"center\"><h1>Model Card</h1></div><br>\n\n"
+            "Clean summary paragraph about **roleplay** performance.\n"
+        )
+        cleaned = store._clean_readme(raw, max_chars=200)
+        self.assertNotIn("license: apache-2.0", cleaned)
+        self.assertNotIn("img.shields.io", cleaned)
+        self.assertNotIn("<div", cleaned)
+        self.assertIn("Model Card", cleaned)
+        self.assertIn("**roleplay**", cleaned)
+
+        very_long = "Paragraph line.\n" * 60
+        short = store._clean_readme(very_long, max_chars=120)
+        self.assertTrue(len(short) <= 130)
+        self.assertTrue(short.endswith("..."))
+
+    def test_updates_compare_versions_and_release_check_with_cache(self):
+        self.assertEqual(updates.compare_versions("v2.2.0", "2.1.0"), 1)
+        self.assertEqual(updates.compare_versions("2.1.0", "2.1.0"), 0)
+        self.assertEqual(updates.compare_versions("2.1.0-alpha", "2.1.0"), -1)
+
+        with updates._lock:
+            updates._cached = None
+
+        fake_resp = mock.MagicMock()
+        fake_resp.ok = True
+        fake_resp.status_code = 200
+        fake_resp.json.return_value = {
+            "tag_name": "v2.4.0",
+            "name": "v2.4.0",
+            "body": "Added auto-updates.",
+            "html_url": "https://github.com/Liedety/SilkloraAI/releases/tag/v2.4.0",
+            "published_at": "2026-12-01T12:00:00Z",
+            "assets": [
+                {"name": "server.zip", "browser_download_url": "https://github.com/Liedety/SilkloraAI/releases/download/v2.4.0/server.zip"},
+                {"name": "silklora-ai.apk", "browser_download_url": "https://github.com/Liedety/SilkloraAI/releases/download/v2.4.0/silklora-ai.apk"},
+            ],
+        }
+        with mock.patch.object(updates.requests, "get", return_value=fake_resp) as m_get:
+            res1 = updates.check_github_release("2.1.0")
+            self.assertTrue(res1["has_update"])
+            self.assertEqual(res1["latest_version"], "2.4.0")
+            self.assertEqual(res1["server_zip_url"], "https://github.com/Liedety/SilkloraAI/releases/download/v2.4.0/server.zip")
+            self.assertEqual(res1["apk_url"], "https://github.com/Liedety/SilkloraAI/releases/download/v2.4.0/silklora-ai.apk")
+            self.assertEqual(m_get.call_count, 1)
+
+            res2 = updates.check_github_release("2.1.0")
+            self.assertEqual(res2["latest_version"], "2.4.0")
+            self.assertEqual(m_get.call_count, 1)
 
 
 if __name__ == "__main__":

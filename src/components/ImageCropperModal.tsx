@@ -222,7 +222,7 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
               step={0.05}
               value={scale}
               onChange={(e) => setScale(parseFloat(e.target.value))}
-              className="w-full accent-violet-500 h-1.5 bg-silk-700 rounded-lg cursor-pointer"
+              className="w-full accent-[var(--theme-accent)] h-1.5 bg-silk-700 cursor-pointer"
             />
             <ZoomIn className="w-4 h-4 text-slate-400 shrink-0" />
           </div>
