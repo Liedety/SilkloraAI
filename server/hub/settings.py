@@ -29,6 +29,8 @@ DEFAULTS: Dict[str, Any] = {
     "image_low_vram": "auto",
     "comfyui_url": "",
     "a1111_url": "",
+    "allow_integrated_gpu": False,
+    "lan_auth_enabled": True,
     # Server model-finder AI assistant
     "assistant_mode": "local",
     "assistant_provider": "openrouter",

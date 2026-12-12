@@ -60,4 +60,12 @@ if [ ! -x "$VENV_DIR/bin/python" ] || ! "$VENV_DIR/bin/python" -c 'import sys' >
     fi
 fi
 
-exec "$VENV_DIR/bin/python" bootstrap.py "$@"
+set +e
+"$VENV_DIR/bin/python" bootstrap.py "$@"
+rc=$?
+if [ "$rc" -eq 42 ]; then
+    echo "Repairing / reinstalling SilkloraAI Local AI Hub engine..."
+    "$VENV_DIR/bin/python" bootstrap.py --repair
+    rc=$?
+fi
+exit "$rc"

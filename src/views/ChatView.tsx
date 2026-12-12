@@ -93,9 +93,18 @@ import {
   resolveActiveTheme,
 } from '../utils/themePersistence';
 import { ChatSettingsModal } from './ChatSettingsModal';
+import { ChatOverlays } from './chat/ChatOverlays';
 import { AvatarImage } from '../components/AvatarImage';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
+import { ContextRing } from '../components/ContextRing';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
+import { resolveModelContextWindow } from '../services/ai/modelContext';
+import { activateEntries, collectActiveLorebooks } from '../services/lorebook/engine';
+import {
+  buildApiMessages,
+  computeContextBreakdown,
+  injectDepthLore,
+} from '../services/promptAssembly';
 
 interface ChatViewProps {
   type: 'character' | 'group';
@@ -261,6 +270,36 @@ export const ChatView: React.FC<ChatViewProps> = ({
     () => (currentSessionId ? db.chats.get(currentSessionId) : undefined),
     [currentSessionId]
   );
+  const allLorebooks = useLiveQuery(() => db.lorebooks.toArray()) || [];
+  const allLoreEntries = useLiveQuery(() => db.lorebookEntries.toArray()) || [];
+  const [resolvedWindowSize, setResolvedWindowSize] = useState<number>(8192);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let localNCtx: number | null = null;
+      if (isLocal && effectiveApiKey?.baseUrl) {
+        const info = await fetchLocalContextInfo(
+          effectiveApiKey.baseUrl,
+          15000,
+          settings?.localHubKey
+        ).catch(() => null);
+        localNCtx = info?.nCtx || null;
+      }
+      const win = await resolveModelContextWindow({
+        isLocal,
+        localNCtx,
+        provider: activeApiKey?.provider,
+        model: effectiveModel,
+      });
+      if (!cancelled) {
+        setResolvedWindowSize(win);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLocal, effectiveApiKey?.baseUrl, settings?.localHubKey, activeApiKey?.provider, effectiveModel]);
 
   const activeStyle = useLiveQuery(
     () => (settings ? db.textStyles.get(session?.textStyleId || settings.textStyleId) : undefined),
@@ -640,13 +679,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       let promptTarget = CLOUD_PROMPT_TARGET;
       let maxVerbatim = CLOUD_MAX_VERBATIM;
+      let localNCtx: number | null = null;
       if (isLocal && effectiveApiKey?.baseUrl) {
-        const localInfo = await fetchLocalContextInfo(effectiveApiKey.baseUrl);
+        const localInfo = await fetchLocalContextInfo(effectiveApiKey.baseUrl, 15000, settings?.localHubKey);
+        localNCtx = localInfo?.nCtx || null;
         promptTarget = localInfo
           ? localInfo.recommendedPromptTokens || Math.max(1024, localInfo.nCtx - 1280)
           : LOCAL_FALLBACK_PROMPT_TARGET;
         maxVerbatim = LOCAL_MAX_VERBATIM;
       }
+      const modelContextWindow = await resolveModelContextWindow({
+        isLocal,
+        localNCtx,
+        provider: effectiveApiKey?.provider,
+        model: effectiveModel,
+      });
 
       const historyTokens = msgsForContext.map((m) => {
         const text = cleanHistoryText(m.variants[m.activeVariantIndex]?.text || '');
@@ -670,6 +717,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
         .join(' ')
         .trim();
 
+      const [freshBooks, freshLoreEntries] = await Promise.all([
+        db.lorebooks.toArray(),
+        db.lorebookEntries.toArray(),
+      ]);
+      const collectedLore = collectActiveLorebooks({
+        character: speaker,
+        group: group || null,
+        session: activeChat,
+        allLorebooks: freshBooks,
+        allEntries: freshLoreEntries,
+      });
+      const loreResult = activateEntries({
+        books: collectedLore.books,
+        entries: collectedLore.entries,
+        messages: msgsForContext,
+        extraScanText: guidancePrompt || '',
+        charName: speaker.name,
+        userName: resolvedUserName || (dialogueLang === 'ru' ? 'Игрок' : 'User'),
+        contextWindowSize: modelContextWindow,
+        chatId: activeChat.id,
+        timers: activeChat.lorebookTimers || {},
+      });
+
       const makeSystemPrompt = (summaryText: string) => buildSystemPrompt({
         character: speaker,
         group: group || undefined,
@@ -691,6 +761,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
         contextSummary: summaryText || undefined,
         language: dialogueLang,
         dynamicTail: true,
+        lorebookBefore: loreResult.beforeChar || undefined,
+        lorebookAfter: loreResult.afterChar || undefined,
+        lorebookEmTop: loreResult.emTop || undefined,
+        lorebookEmBottom: loreResult.emBottom || undefined,
+        lorebookAnTop: loreResult.anTop || undefined,
+        lorebookAnBottom: loreResult.anBottom || undefined,
       });
 
       let systemPrompt = makeSystemPrompt(storedSummary);
@@ -747,10 +823,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         : '';
       const effectiveLengthRule = parseLengthOverride(guidancePrompt) || parseLengthOverride(activeChat.chatDirectives);
 
-      // Build message array for API
-      const apiMessages: any[] = [{ role: 'system', content: systemPrompt }];
-
-      // Re-attach valid <emotion> tags to the last 2 assistant replies of this speaker when sprites are enabled,
+      // Prepare emotion tags for the last 2 assistant replies of this speaker when sprites are enabled,
       // so small local models have crisp in-context examples without breaking format.
       const speakerHasEmotions = Boolean(speaker.emotions && speaker.emotions.length > 0);
       const myAssistantIndices: number[] = [];
@@ -796,104 +869,45 @@ export const ChatView: React.FC<ChatViewProps> = ({
         });
       });
 
-      // Merge adjacent turns of the same role
-      const alternatingTurns: any[] = [];
-      for (const turn of rawTurns) {
-        const last = alternatingTurns[alternatingTurns.length - 1];
-        if (last && last.role === turn.role) {
-          if (typeof last.content === 'string') {
-            last.content += `\n\n${turn.text}`;
-          } else if (Array.isArray(last.content)) {
-            last.content[0].text += `\n\n${turn.text}`;
-          }
-          if (turn.image) {
-            if (typeof last.content === 'string') {
-              last.content = [
-                { type: 'text', text: last.content },
-                { type: 'image_url', image_url: { url: turn.image } },
-              ];
-            } else if (Array.isArray(last.content)) {
-              last.content.push({ type: 'image_url', image_url: { url: turn.image } });
-            }
-          }
-        } else {
-          if (turn.image && turn.role === 'user') {
-            alternatingTurns.push({
-              role: 'user',
-              content: [
-                { type: 'text', text: turn.text },
-                { type: 'image_url', image_url: { url: turn.image } },
-              ],
-            });
-          } else {
-            alternatingTurns.push({
-              role: turn.role,
-              content: turn.text,
-            });
-          }
-        }
-      }
-
-      // Ensure start turn without bracketed meta wrappers that small local models mimic at Turn 0
-      if (alternatingTurns.length > 0 && alternatingTurns[0].role === 'assistant') {
-        alternatingTurns.unshift({
-          role: 'user',
-          content: type === 'group'
-            ? (dialogueLang === 'ru' ? 'Начало сцены.' : 'Scene begins.')
-            : (dialogueLang === 'ru' ? 'Привет.' : 'Hello.'),
-        });
-      }
-
-      if (alternatingTurns.length === 0) {
-        alternatingTurns.push({
-          role: 'user',
-          content: dialogueLang === 'ru' ? 'Начало сцены. Опиши первый шаг персонажа.' : 'Scene begins. Open naturally in character.',
-        });
-      }
-
-      // Ensure conversation ends with a user turn (e.g. /continue or chained group turn)
-      if (alternatingTurns[alternatingTurns.length - 1]?.role === 'assistant' && (sceneNote || turnGuidanceBlock)) {
-        alternatingTurns.push({
-          role: 'user',
-          content: dialogueLang === 'ru'
-            ? `Продолжи ответ ${speaker.name} естественно с текущего момента сцены, не повторяя прошлые фразы.`
-            : `Continue ${speaker.name}'s turn naturally from the current moment without repeating earlier lines.`,
-        });
-      }
-
-      apiMessages.push(...alternatingTurns);
-
-      // Volatile tail (scene note + turn guidance) sits inside system[0] on Turn 0 (empty history)
-      // so the first user turn stays pure prose with no technical dividers for small models to mimic.
-      // On multi-turn chats it precedes the final user utterance so system[0] stays KV-cacheable.
-      const tailBlocks: string[] = [];
-      if (sceneNote) {
-        const noteTitle = dialogueLang === 'ru' ? 'Контекст текущей сцены (не цитируй):' : 'Current scene context (do not quote):';
-        tailBlocks.push(`${noteTitle}\n${sceneNote}`);
-      }
-      if (turnGuidanceBlock) {
-        tailBlocks.push(turnGuidanceBlock);
-      }
-
-      if (tailBlocks.length > 0) {
-        const tailText = tailBlocks.join('\n\n');
-        const isFirstTurnOnly = alternatingTurns.length <= 1;
-        const last = apiMessages[apiMessages.length - 1];
-        if (!isFirstTurnOnly && last && last.role === 'user' && typeof last.content === 'string') {
-          last.content = `${tailText}\n\n${last.content}`;
-        } else if (!isFirstTurnOnly && last && last.role === 'user' && Array.isArray(last.content)) {
-          last.content = [{ type: 'text', text: tailText }, ...last.content];
-        } else {
-          apiMessages[0] = { role: 'system', content: `${systemPrompt}\n\n${tailText}` };
-        }
-      }
+      const samplers = resolveSamplerConfig(freshSettings || settings, isLocal);
+      const baseApiMessages = buildApiMessages({
+        systemPrompt,
+        rawTurns,
+        type,
+        dialogueLang,
+        speakerName: speaker.name,
+        sceneNote,
+        turnGuidanceBlock,
+      });
+      const apiMessages = injectDepthLore(baseApiMessages, loreResult.atDepth);
+      const atDepthLoreTokens = loreResult.atDepth.reduce((sum, d) => sum + estimateTokens(d.content), 0);
+      const contextBreakdown = computeContextBreakdown({
+        systemPrompt,
+        characterText: [speaker.description, speaker.scenario, speaker.exampleDialogue, userPersona?.description]
+          .filter(Boolean)
+          .join('\n'),
+        memoryText: freshMemoryNodes
+          .slice(0, 8)
+          .map((m) => `${m.label}: ${m.detail}`)
+          .join('\n'),
+        lorebookTokens: loreResult.totalTokens,
+        systemLorebookTokens: Math.max(0, loreResult.totalTokens - atDepthLoreTokens),
+        contextSummary,
+        sceneNoteText: [sceneNote, turnGuidanceBlock].filter(Boolean).join('\n\n'),
+        rawTurns,
+        maxResponseTokens: samplers.maxTokens,
+        contextWindowSize: modelContextWindow,
+        promptTarget,
+        activatedLoreIds: loreResult.activated.map((a) => a.entry.id),
+        droppedLoreIds: loreResult.droppedIds,
+      });
+      db.chats.update(session.id, { lastContextUsage: contextBreakdown }).catch(() => {});
 
       let fullGenerated = '';
 
       // Photos in the context go to the vision backend; plain text stays on the chat backend
       const hasImages = apiMessages.some((m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'image_url'));
       const turnConfig = hasImages ? getComponentAiConfig(settings, activeApiKey, 'vision') : null;
-      const samplers = resolveSamplerConfig(freshSettings || settings, isLocal);
 
       // Only the speaker's own name is stripped from the start; the stop list must not contain it,
       // otherwise a reply that begins with "Name:" is cut to nothing.
@@ -1012,7 +1026,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
               updatedMsgList.push(newBotMsg);
             }
 
-            await db.chats.update(session.id, { updatedAt: Date.now() });
+            const hasLoreActivity = collectedLore.books.length > 0 || Object.keys(activeChat.lorebookTimers || {}).length > 0;
+            await db.chats.update(session.id, {
+              updatedAt: Date.now(),
+              lastContextUsage: contextBreakdown,
+              ...(hasLoreActivity ? { lorebookTimers: loreResult.nextTimers } : {}),
+            });
 
             const targetTurnMsgId = existingBotMsgToVariant
               ? existingBotMsgToVariant.id
@@ -1257,7 +1276,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       });
 
       const compressed =
-        (await normalizeSceneOutputImage(result.assetDraft.imageData, 1280, 0.9).catch(
+        (await normalizeSceneOutputImage(result.assetDraft.imageData, 1280, 0.9, settings?.localHubKey).catch(
           () => result.assetDraft.imageData
         )) || result.assetDraft.imageData;
 
@@ -1822,7 +1841,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <ContextRing
+              usage={session?.lastContextUsage}
+              fallbackWindow={resolvedWindowSize}
+              language={language}
+              visible={settings?.showContextIndicator !== false}
+              lorebooks={allLorebooks}
+              loreEntries={allLoreEntries}
+            />
             <button
               onClick={() => setShowSettingsModal(true)}
               type="button"
@@ -2886,140 +2913,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
-      {/* Guided Bot Regeneration Modal */}
-      {guidedRegenTargetMsgId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-sm bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Wand2 className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-                <h3 className="font-medium text-sm text-[#ededee]">{t.guidedRegenTitle}</h3>
-              </div>
-              <button
-                onClick={() => setGuidedRegenTargetMsgId(null)}
-                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-
-            <textarea
-              rows={3}
-              value={guidedRegenPrompt}
-              onChange={(e) => setGuidedRegenPrompt(e.target.value)}
-              placeholder={t.guidedRegenPlaceholder}
-              className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] resize-none focus:outline-none focus:border-white/30"
-              autoFocus
-            />
-
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setGuidedRegenTargetMsgId(null)}
-                type="button"
-                className="px-3 py-1.5 text-xs text-silk-400 hover:text-[#ededee]"
-              >
-                {t.cancel}
-              </button>
-              <button
-                onClick={() => {
-                  const targetMsg = messages.find((m) => m.id === guidedRegenTargetMsgId);
-                  if (targetMsg) {
-                    handleRegenerate(targetMsg, guidedRegenPrompt);
-                  }
-                  setGuidedRegenTargetMsgId(null);
-                }}
-                type="button"
-                className="px-4 py-1.5 btn-primary rounded-lg text-xs font-medium"
-              >
-                {t.regenerate}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Group Next Speaker Selector Modal */}
-      {showSpeakerModal && type === 'group' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-xs bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-sm text-[#ededee]">{t.nextSpeakerModalTitle}</h3>
-              <button
-                onClick={() => setShowSpeakerModal(false)}
-                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-
-            <div className="space-y-1.5 max-h-56 overflow-y-auto">
-              {allCharacters
-                .filter((c) => group?.characterIds.includes(c.id) && c.id !== session?.personaId)
-                .map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => {
-                      setShowSpeakerModal(false);
-                      runBotGeneration(c);
-                    }}
-                    type="button"
-                    className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-silk-950 hover:bg-silk-850 border hairline-border text-left text-xs text-silk-200"
-                  >
-                    <div className="w-7 h-7 rounded-lg overflow-hidden bg-silk-850 shrink-0">
-                      <AvatarImage src={c.avatar} alt={c.name} className="w-full h-full object-cover" />
-                    </div>
-                    <span className="font-medium truncate flex-1">{c.name}</span>
-                    <CornerDownRight className="w-3.5 h-3.5 text-silk-500" strokeWidth={1.6} />
-                  </button>
-                ))}
-              {allCharacters.filter((c) => group?.characterIds.includes(c.id) && c.id !== session?.personaId).length === 0 && (
-                <div className="text-center py-4 text-xs text-silk-400">
-                  {language === 'ru' ? 'Все персонажи группы выбраны как персона' : 'All group members are chosen as persona'}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Scene Summary Modal (/summary) */}
-      {summaryModalText && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80">
-          <div className="w-full max-w-sm bg-silk-900 border hairline-border rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-sm text-[#ededee]">{t.summaryModalTitle}</h3>
-              <button
-                onClick={() => setSummaryModalText(null)}
-                className="p-1 text-silk-400 hover:text-[#ededee] rounded-lg"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-            {isSummarizing ? (
-              <ActivityProgressBar
-                accent="emerald"
-                language={language}
-                label={t.summaryGeneratingProgress}
-                startedAt={summaryStartedAt}
-              />
-            ) : (
-              <div className="text-xs text-silk-300 leading-relaxed whitespace-pre-wrap max-h-72 overflow-y-auto">
-                {summaryModalText}
-              </div>
-            )}
-            <div className="flex justify-end pt-1">
-              <button
-                onClick={() => setSummaryModalText(null)}
-                type="button"
-                className="px-4 py-1.5 btn-primary rounded-lg text-xs font-medium"
-              >
-                {t.close}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* RP Settings Modal (Memory Graph, Roleplay, History) */}
       {session && (
         <ChatSettingsModal
@@ -3046,63 +2939,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
         />
       )}
 
-      {/* Fullscreen Scene Lightbox Modal */}
-      {lightboxAsset && (
-        <div
-          className="fixed inset-0 z-50 flex flex-col bg-black/95 p-4 sm:p-6"
-          onClick={() => setLightboxAsset(null)}
-        >
-          <div className="flex items-center justify-between gap-2 pb-3" onClick={(e) => e.stopPropagation()}>
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-[#ededee] truncate">
-                {lightboxAsset.asset.perspective || (language === 'ru' ? 'Сцена' : 'Scene')}
-              </div>
-              {lightboxAsset.asset.modelUsed && (
-                <div className="text-[11px] font-mono text-silk-400 truncate">
-                  {lightboxAsset.asset.modelUsed} ({lightboxAsset.asset.backendUsed})
-                </div>
-              )}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <a
-                href={lightboxAsset.asset.imageData}
-                download={`scene-${lightboxAsset.asset.id}.jpg`}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-silk-850 hover:bg-silk-800 text-xs text-[#ededee] border hairline-border"
-              >
-                <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
-                <span>{t.sceneDownloadBtn}</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => setLightboxAsset(null)}
-                className="p-2 rounded-lg bg-silk-850 hover:bg-silk-800 text-silk-300 hover:text-[#ededee]"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-          </div>
-
-          <div
-            className="flex-1 flex items-center justify-center overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={lightboxAsset.asset.imageData}
-              alt={lightboxAsset.asset.perspective || 'Scene'}
-              className="max-w-full max-h-full object-contain rounded-xl"
-            />
-          </div>
-
-          {lightboxAsset.asset.prompt && (
-            <div
-              className="mt-3 p-3 rounded-xl bg-silk-900 border hairline-border text-[11px] font-mono text-silk-400 max-h-24 overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {lightboxAsset.asset.prompt}
-            </div>
-          )}
-        </div>
-      )}
+      <ChatOverlays
+        language={language}
+        type={type}
+        group={group}
+        allCharacters={allCharacters}
+        personaId={session?.personaId}
+        messages={messages}
+        guidedRegenTargetMsgId={guidedRegenTargetMsgId}
+        guidedRegenPrompt={guidedRegenPrompt}
+        onChangeGuidedRegenPrompt={setGuidedRegenPrompt}
+        onCloseGuidedRegen={() => setGuidedRegenTargetMsgId(null)}
+        onConfirmGuidedRegen={(msg, guidance) => handleRegenerate(msg, guidance)}
+        showSpeakerModal={showSpeakerModal}
+        onCloseSpeakerModal={() => setShowSpeakerModal(false)}
+        onSelectSpeaker={(c) => runBotGeneration(c)}
+        summaryModalText={summaryModalText}
+        isSummarizing={isSummarizing}
+        summaryStartedAt={summaryStartedAt}
+        onCloseSummaryModal={() => setSummaryModalText(null)}
+        lightboxAsset={lightboxAsset}
+        onCloseLightbox={() => setLightboxAsset(null)}
+      />
 
       <SceneGuideModal
         isOpen={showSceneGuide}

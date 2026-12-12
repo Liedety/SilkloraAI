@@ -7,6 +7,7 @@ import { Navigation, type TabType } from './components/Navigation';
 import { FloatingSaveButton } from './components/FloatingSaveButton';
 import { CharactersView } from './views/CharactersView';
 import { GroupsView } from './views/GroupsView';
+import { LorebooksView } from './views/LorebooksView';
 import { SettingsView } from './views/SettingsView';
 import { ChatView } from './views/ChatView';
 import {
@@ -161,6 +162,12 @@ export const App: React.FC = () => {
               <GroupsView
                 language={language}
                 onOpenGroupChat={(grpId) => handleOpenChat({ type: 'group', targetId: grpId })}
+                onDirtyChange={handleDirtyChange}
+              />
+            )}
+            {activeTab === 'lorebooks' && (
+              <LorebooksView
+                language={language}
                 onDirtyChange={handleDirtyChange}
               />
             )}

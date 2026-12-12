@@ -462,6 +462,189 @@ class TestHubDiscoveryAndUpdates(unittest.TestCase):
             self.assertEqual(res2["latest_version"], "2.4.0")
             self.assertEqual(m_get.call_count, 1)
 
+    def test_register_dll_directories_prepends_windows_path(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from hub import cuda
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sp = Path(tmp) / "site-packages"
+            llama_lib = sp / "llama_cpp" / "lib"
+            nv_bin = sp / "nvidia" / "cublas" / "bin"
+            sd_bin = Path(tmp) / "bin" / "sd"
+            llama_lib.mkdir(parents=True)
+            nv_bin.mkdir(parents=True)
+            sd_bin.mkdir(parents=True)
+            (nv_bin / "cublas64_12.dll").write_bytes(b"MZ")
+
+            added = []
+            with mock.patch.object(cuda, "_is_windows", return_value=True), \
+                 mock.patch.object(cuda, "_bin_sd_dir", return_value=sd_bin), \
+                 mock.patch.object(cuda.os, "add_dll_directory", side_effect=lambda p: added.append(p), create=True), \
+                 mock.patch.object(cuda, "site_package_dirs", return_value=[sp]), \
+                 mock.patch.dict(os.environ, {"PATH": "/existing/bin"}, clear=False):
+                cuda.register_dll_directories()
+                cuda.register_dll_directories()
+                parts = os.environ["PATH"].split(os.pathsep)
+
+        self.assertIn(str(llama_lib), parts)
+        self.assertIn(str(nv_bin), parts)
+        self.assertIn(str(sd_bin), parts)
+        self.assertLess(parts.index(str(llama_lib)), parts.index(str(sd_bin)))
+        self.assertLess(parts.index(str(nv_bin)), parts.index(str(sd_bin)))
+        self.assertEqual(parts.count(str(llama_lib)), 1)
+        self.assertEqual(parts.count(str(nv_bin)), 1)
+        self.assertIn(str(llama_lib), added)
+        self.assertIn(str(nv_bin), added)
+
+    def test_init_llama_backends_loads_utf8_cyrillic_path(self):
+        import sys
+        import tempfile
+        import types
+        from unittest import mock
+        from hub import cuda
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg_dir = Path(tmp) / "Рабочий стол" / "llama_cpp"
+            lib_dir = pkg_dir / "lib"
+            lib_dir.mkdir(parents=True)
+
+            loaded_paths = []
+            backend_inits = []
+            fake_mod = types.SimpleNamespace(
+                __file__=str(pkg_dir / "__init__.py"),
+                llama_backend_init=lambda: backend_inits.append(True),
+            )
+            fake_ggml = types.SimpleNamespace(
+                ggml_backend_load_all_from_path=lambda raw: loaded_paths.append(bytes(raw.value)),
+                ggml_backend_reg_count=lambda: 3,
+            )
+
+            with mock.patch.dict(sys.modules, {"llama_cpp._ggml": fake_ggml}):
+                count = cuda.init_llama_backends(fake_mod)
+
+        self.assertEqual(backend_inits, [True])
+        self.assertEqual(count, 3)
+        self.assertEqual(loaded_paths, [str(lib_dir).encode("utf-8")])
+
+    def test_engine_info_caches_and_prevents_repeated_0xc000001d_calls(self):
+        import types
+        from hub import engine as engine_mod
+
+        orig_mod = engine_mod.llama_cpp
+        orig_err = engine_mod.IMPORT_ERROR
+        orig_cache = dict(engine_mod._ENGINE_INFO_CACHE)
+        try:
+            ok_calls = [0]
+
+            def ok_offload():
+                ok_calls[0] += 1
+                return True
+
+            engine_mod.llama_cpp = types.SimpleNamespace(__version__="0.4.10", llama_supports_gpu_offload=ok_offload)
+            engine_mod.IMPORT_ERROR = ""
+            r1 = engine_mod.engine_info()
+            r2 = engine_mod.engine_info()
+            self.assertEqual(ok_calls[0], 1)
+            self.assertTrue(r1["available"] and r1["gpu_offload"])
+            self.assertEqual(r1, r2)
+
+            crash_calls = [0]
+
+            def crash_offload():
+                crash_calls[0] += 1
+                raise OSError("[WinError -1073741795] Windows Error 0xc000001d")
+
+            engine_mod.llama_cpp = types.SimpleNamespace(__version__="0.3.38", llama_supports_gpu_offload=crash_offload)
+            b1 = engine_mod.engine_info()
+            b2 = engine_mod.engine_info()
+            self.assertEqual(crash_calls[0], 1)
+            self.assertFalse(b1["available"])
+            self.assertFalse(b1["gpu_offload"])
+            self.assertIn("0xc000001d", b1["error"])
+            self.assertEqual(b1, b2)
+        finally:
+            engine_mod.llama_cpp = orig_mod
+            engine_mod.IMPORT_ERROR = orig_err
+            engine_mod._ENGINE_INFO_CACHE.update(orig_cache)
+
+    def test_download_fetch_updates_resume_progress_and_retries_interruption(self):
+        import tempfile
+        from unittest import mock
+        import requests
+        from hub.downloads import DownloadManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "model.gguf"
+            part = root / "model.gguf.part"
+            part.write_bytes(b"123456")
+
+            dm = DownloadManager()
+            dm._task = {
+                "repo_id": "test/repo",
+                "status": "downloading",
+                "files": ["model.gguf"],
+                "current": "model.gguf",
+                "index": 1,
+                "count": 1,
+                "total_bytes": 10,
+                "downloaded_bytes": 0,
+                "percent": 0.0,
+                "speed_bps": 0.0,
+                "eta_sec": None,
+                "error": None,
+                "finished_at": 0.0,
+            }
+
+            class FakeResp:
+                def __init__(self, chunks, total_content_len):
+                    self.status_code = 206
+                    self.headers = {"content-length": str(total_content_len)}
+                    self._chunks = chunks
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def raise_for_status(self):
+                    pass
+
+                def iter_content(self, chunk_size=1):
+                    for item in self._chunks:
+                        if isinstance(item, Exception):
+                            raise item
+                        yield item
+
+            seen_statuses = []
+            seen_ranges = []
+
+            def fake_get(url, headers=None, **kwargs):
+                seen_statuses.append(dm.status()["downloaded_bytes"])
+                seen_ranges.append((headers or {}).get("Range"))
+                if len(seen_ranges) == 1:
+                    return FakeResp([b"78", requests.ConnectionError("reset by peer")], 4)
+                return FakeResp([b"90"], 2)
+
+            with mock.patch("hub.downloads.requests.get", side_effect=fake_get), \
+                 mock.patch.object(dm._cancel, "wait", return_value=False):
+                done = dm._fetch(
+                    "test/repo",
+                    {"filename": "model.gguf", "local_name": "model.gguf", "url": "https://huggingface.co/test/repo/resolve/main/model.gguf"},
+                    target,
+                    0,
+                    [],
+                )
+
+            self.assertEqual(done, 10)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.read_bytes(), b"1234567890")
+            self.assertEqual(seen_ranges, ["bytes=6-", "bytes=8-"])
+            self.assertEqual(seen_statuses, [6, 8])
+
 
 if __name__ == "__main__":
     unittest.main()

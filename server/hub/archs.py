@@ -9,11 +9,16 @@ import mmap
 from pathlib import Path
 from typing import Optional
 
+from . import llama_server
+
 _LIB_NAMES = ("llama.dll", "libllama.so", "libllama.dylib")
 _cache = {"path": None, "stamp": None, "known": {}}
 
 
 def _library_path() -> Optional[Path]:
+    ls_lib = llama_server.find_llama_shared_library()
+    if ls_lib is not None and ls_lib.is_file():
+        return ls_lib
     try:
         spec = importlib.util.find_spec("llama_cpp")
         root = Path(spec.origin).resolve().parent

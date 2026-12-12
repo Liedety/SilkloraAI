@@ -7,7 +7,7 @@ import time
 import traceback
 from typing import Any, Dict, List, Optional
 
-from . import cuda, settings
+from . import cuda, llama_server, settings
 from .context import estimate_tokens
 from .gguf import inspect_model
 from .hardware import analyze_hardware, build_profile
@@ -18,6 +18,8 @@ from .planner import plan_load
 llama_cpp = None
 Llama = None
 IMPORT_ERROR = ""
+_ENGINE_INFO_LOCK = threading.Lock()
+_ENGINE_INFO_CACHE: Dict[str, Any] = {"key": None, "value": None}
 
 
 def import_llama():
@@ -26,11 +28,14 @@ def import_llama():
     if llama_cpp is not None:
         return True
     cuda.register_dll_directories()
+    cuda.link_cuda_dlls()
     try:
         import llama_cpp as module
         from llama_cpp import Llama as llama_class
 
+        cuda.init_llama_backends(module)
         llama_cpp, Llama = module, llama_class
+        IMPORT_ERROR = ""
         return True
     except Exception as e:
         IMPORT_ERROR = f"{type(e).__name__}: {e}"
@@ -38,20 +43,60 @@ def import_llama():
 
 
 def engine_info() -> Dict[str, Any]:
+    manifest = llama_server.active_manifest()
+    if manifest is not None:
+        accel = str(manifest.get("accel") or "cpu")
+        offload = accel != "cpu"
+        return {
+            "available": True,
+            "engine": "llama-server",
+            "backend": "gpu" if offload else "cpu",
+            "accel": accel,
+            "version": str(manifest.get("tag") or "unknown"),
+            "gpu_offload": offload,
+            "devices": list(manifest.get("devices") or []),
+            "error": "",
+        }
     if not import_llama():
-        return {"available": False, "backend": "none", "version": "", "gpu_offload": False, "error": IMPORT_ERROR}
-    offload = False
-    try:
-        offload = bool(llama_cpp.llama_supports_gpu_offload())
-    except Exception:
-        pass
-    return {
-        "available": True,
-        "backend": "gpu" if offload else "cpu",
-        "version": getattr(llama_cpp, "__version__", "unknown"),
-        "gpu_offload": offload,
-        "error": "",
-    }
+        return {"available": False, "engine": "none", "backend": "none", "accel": "none", "version": "", "gpu_offload": False, "devices": [], "error": IMPORT_ERROR}
+    cache_key = (id(llama_cpp), IMPORT_ERROR)
+    with _ENGINE_INFO_LOCK:
+        if _ENGINE_INFO_CACHE["key"] == cache_key and _ENGINE_INFO_CACHE["value"] is not None:
+            return dict(_ENGINE_INFO_CACHE["value"])
+        offload = False
+        crash_error = ""
+        try:
+            offload = bool(llama_cpp.llama_supports_gpu_offload())
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"
+            if is_illegal_instruction(msg):
+                crash_error = msg
+        version = getattr(llama_cpp, "__version__", "unknown")
+        if crash_error:
+            result = {
+                "available": False,
+                "engine": "llama-cpp-python",
+                "backend": "none",
+                "accel": "none",
+                "version": version,
+                "gpu_offload": False,
+                "devices": [],
+                "error": crash_error,
+            }
+        else:
+            result = {
+                "available": True,
+                "engine": "llama-cpp-python",
+                "backend": "gpu" if offload else "cpu",
+                "accel": "gpu" if offload else "cpu",
+                "version": version,
+                "gpu_offload": offload,
+                "devices": [],
+                "error": "",
+            }
+        _ENGINE_INFO_CACHE["key"] = cache_key
+        _ENGINE_INFO_CACHE["value"] = dict(result)
+        return dict(result)
 
 
 def is_illegal_instruction(text: str) -> bool:
@@ -154,15 +199,24 @@ class Engine:
     def unload(self):
         # Wait for a running generation to finish so the model is never freed under it.
         acquired = self.inference_lock.acquire(timeout=120)
+        old_llama = None
         try:
             with self.state_lock:
                 if self.llama is not None:
                     logger.info(f"Unloading model: {self.model_name}")
+                old_llama = self.llama
                 self.llama = None
                 self.model_name = ""
                 self.projector_name = ""
                 self.plan = {}
                 self.model_info = {}
+            close_fn = getattr(old_llama, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception as e:
+                    logger.warning(f"Error closing model backend: {e}")
+            old_llama = None
             gc.collect()
         finally:
             if acquired:
@@ -181,7 +235,11 @@ class Engine:
         if projector_name:
             proj_bytes = inspect_model(MODELS_DIR / projector_name)["size_bytes"]
         hw = analyze_hardware(fresh_gpu=True)
-        engine_cpu_only = bool(hw["gpu"]["has_gpu"] and hw["gpu"]["kind"] == "cuda" and not engine_info().get("gpu_offload"))
+        engine_cpu_only = bool(
+            hw["gpu"]["has_gpu"]
+            and hw["gpu"].get("kind") != "none"
+            and not engine_info().get("gpu_offload")
+        )
         if engine_cpu_only:
             # The installed engine build cannot use the graphics card: plan for the processor and say so.
             hw = dict(hw, gpu=dict(hw["gpu"], has_gpu=False, vram_total=0, vram_free=0))
@@ -210,7 +268,7 @@ class Engine:
         plan["profile"] = build_profile(hw)["tier"]
         if engine_cpu_only:
             plan.setdefault("warnings", []).append("engine_cpu_only")
-            logger.warning("A graphics card was found but the installed engine is CPU-only. Run start-server with --repair to install the GPU engine.")
+            logger.warning("A graphics card was found but the installed engine is CPU-only. Use the GPU Repair button in the dashboard or restart start-server.")
         return plan
 
     def load_async(self, model_name: str, projector_name: Optional[str] = None, options: Optional[Dict[str, Any]] = None):
@@ -237,7 +295,8 @@ class Engine:
 
     def _load_worker(self, model_name: str, projector_name: Optional[str], options: Dict[str, Any]):
         try:
-            if not import_llama():
+            use_llama_server = llama_server.is_available()
+            if not use_llama_server and not import_llama():
                 self._fail("engine_missing", IMPORT_ERROR)
                 return
 
@@ -279,7 +338,7 @@ class Engine:
             )
 
             chat_handler = None
-            if proj_path is not None:
+            if proj_path is not None and not use_llama_server:
                 chat_handler = self._create_handler(info, proj_info, model_name, str(proj_path))
                 if chat_handler is None:
                     projector_name = None
@@ -287,7 +346,12 @@ class Engine:
                     plan.setdefault("warnings", []).append("vision_handler_missing")
 
             self._set_step("Loading model into memory", "loading_weights", 72.0)
-            llama, used_plan, last_error = self._instantiate(str(model_path), plan, chat_handler)
+            if use_llama_server:
+                llama, used_plan, last_error = self._instantiate_llama_server(
+                    str(model_path), plan, str(proj_path) if proj_path is not None else None
+                )
+            else:
+                llama, used_plan, last_error = self._instantiate(str(model_path), plan, chat_handler)
             if llama is None:
                 self._report_failure(info, last_error)
                 return
@@ -437,12 +501,79 @@ class Engine:
             return llama, used, ""
         return None, plan, last_error
 
+    def _instantiate_llama_server(self, model_path: str, plan: Dict[str, Any], projector_path: Optional[str] = None):
+        from pathlib import Path
+
+        manifest = llama_server.active_manifest()
+        if not manifest:
+            return None, plan, "llama-server binary is not installed"
+        binary = Path(str(manifest["binary"]))
+        flags = manifest.get("flags") or {}
+        last_error = ""
+        n_layer = max(1, int(plan.get("n_layer") or 32))
+        alias = Path(model_path).name
+
+        llama_server.cleanup_orphan_llama_servers()
+        for number, (kwargs, offload, kv_type) in enumerate(self._attempts(plan), start=1):
+            if number > 1:
+                self._set_step(f"Retrying with safer settings (attempt {number})", "retrying", min(92.0, 72.0 + number * 6.0))
+            port = llama_server._pick_free_port()
+            args = llama_server.build_server_args(
+                binary=binary,
+                model_path=model_path,
+                port=port,
+                ctx=int(kwargs["n_ctx"]),
+                gpu_layers=int(kwargs["n_gpu_layers"]),
+                threads=int(kwargs["n_threads"]),
+                flash_attn=bool(kwargs.get("flash_attn", False)),
+                kv_type=kv_type,
+                projector_path=projector_path,
+                alias=alias,
+                flags=flags,
+            )
+            proc = llama_server.LlamaServerProcess(args, binary.parent, port, alias=alias)
+            try:
+                proc.start(startup_timeout=300.0)
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"llama-server attempt {number} failed: {e}")
+                proc.stop()
+                gc.collect()
+                if is_illegal_instruction(last_error):
+                    break
+                continue
+
+            raw_ngl = int(kwargs["n_gpu_layers"])
+            actual_layers = n_layer if raw_ngl < 0 else min(raw_ngl, n_layer)
+            used = dict(plan)
+            used.update(
+                n_ctx=int(kwargs["n_ctx"]),
+                n_gpu_layers=raw_ngl,
+                layers_gpu=actual_layers,
+                offload=offload,
+                kv_type=kv_type,
+                flash_attn=bool(kwargs.get("flash_attn", False)),
+            )
+            if number > 1:
+                warns = [w for w in plan.get("warnings", []) if w not in ("partial_offload", "cpu_only_with_gpu")]
+                if offload == "partial":
+                    warns.append("partial_offload")
+                elif (
+                    offload == "none"
+                    and "engine_cpu_only" not in warns
+                    and (plan.get("profile") != "cpu" or "cpu_only_with_gpu" in plan.get("warnings", []))
+                ):
+                    warns.append("cpu_only_with_gpu")
+                warns.append("fallback_settings")
+                used["warnings"] = list(dict.fromkeys(warns))
+            return llama_server.LlamaServerModel(proc), used, ""
+        return None, plan, last_error
+
     def _report_failure(self, info: Dict[str, Any], error: str):
-        low = (error or "").lower()
-        version = getattr(llama_cpp, "__version__", "unknown")
+        version = str(engine_info().get("version") or getattr(llama_cpp, "__version__", "unknown") or "unknown")
         if is_illegal_instruction(error):
             self._fail("engine_crash", error, engine=version)
-        elif "out of memory" in low or "cudamalloc" in low or "failed to allocate" in low:
+        elif llama_server.is_oom_error(error):
             self._fail("out_of_memory", error)
         else:
             self._fail("load_failed", error or "Failed to load model", arch=info.get("arch", ""), engine=version)

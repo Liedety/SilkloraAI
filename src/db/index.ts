@@ -12,6 +12,8 @@ import type {
   AppSettings,
   ThemeConfig,
   SceneAsset,
+  Lorebook,
+  LorebookEntry,
 } from '../types';
 import { saveCachedTheme } from '../utils/themePersistence.ts';
 
@@ -27,6 +29,8 @@ export class SilkloraDatabase extends Dexie {
   textStyles!: Table<TextStylePreset, string>;
   settings!: Table<AppSettings, string>;
   sceneAssets!: Table<SceneAsset, string>;
+  lorebooks!: Table<Lorebook, string>;
+  lorebookEntries!: Table<LorebookEntry, string>;
 
   constructor() {
     super('SilkloraAIDatabase');
@@ -47,6 +51,10 @@ export class SilkloraDatabase extends Dexie {
     });
     this.version(3).stores({
       sceneAssets: 'id, chatId, messageId, createdAt',
+    });
+    this.version(4).stores({
+      lorebooks: 'id, name, updatedAt',
+      lorebookEntries: 'id, lorebookId, order',
     });
   }
 }
@@ -303,6 +311,7 @@ export async function initDatabaseDefaults() {
       customSystemPromptMode: 'augment',
       aiEngineMode: 'cloud',
       localHubUrl: 'http://192.168.1.55:8080/v1',
+      showContextIndicator: true,
     });
     saveCachedTheme(DEFAULT_THEME, undefined, DEFAULT_THEME);
   }

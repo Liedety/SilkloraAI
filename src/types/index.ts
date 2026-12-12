@@ -30,6 +30,86 @@ export interface CharacterImageGenConfig {
   loraWeight?: number;
 }
 
+export type LorebookSelectiveLogic = 'and_any' | 'not_all' | 'not_any' | 'and_all';
+export type LorebookPosition =
+  | 'before_char'
+  | 'after_char'
+  | 'an_top'
+  | 'an_bottom'
+  | 'at_depth'
+  | 'em_top'
+  | 'em_bottom';
+export type LorebookRole = 'system' | 'user' | 'assistant';
+
+export interface Lorebook {
+  id: string;
+  name: string;
+  description?: string;
+  scanDepth: number;
+  tokenBudgetPercent: number;
+  recursiveScanning: boolean;
+  maxRecursionSteps: number;
+  caseSensitive: boolean;
+  matchWholeWords: boolean;
+  extensions?: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface LorebookEntry {
+  id: string;
+  lorebookId: string;
+  uid?: number;
+  keys: string[];
+  secondaryKeys: string[];
+  selectiveLogic: LorebookSelectiveLogic;
+  comment: string;
+  content: string;
+  enabled: boolean;
+  constant: boolean;
+  order: number;
+  position: LorebookPosition;
+  depth: number;
+  role: LorebookRole;
+  probability: number;
+  useProbability: boolean;
+  group: string;
+  groupOverride: boolean;
+  groupWeight: number;
+  preventRecursion: boolean;
+  excludeRecursion: boolean;
+  delayUntilRecursion: number;
+  sticky: number;
+  cooldown: number;
+  delay: number;
+  scanDepth?: number | null;
+  caseSensitive?: boolean | null;
+  matchWholeWords?: boolean | null;
+  extensions?: Record<string, unknown>;
+}
+
+export interface LorebookTimerState {
+  stickyLeft: number;
+  cooldownLeft: number;
+}
+
+export interface ContextUsageBreakdown {
+  total: number;
+  window: number;
+  system: number;
+  character: number;
+  memory: number;
+  lorebook: number;
+  summary: number;
+  history: number;
+  sceneNote: number;
+  reserve: number;
+  targetBudget?: number;
+  activatedLoreIds?: string[];
+  droppedLoreIds?: string[];
+  updatedAt: number;
+}
+
 export interface Character {
   id: string;
   name: string;
@@ -45,6 +125,7 @@ export interface Character {
   folderId?: string | null;
   emotions?: CharacterEmotion[];
   imageGen?: CharacterImageGenConfig;
+  lorebookIds?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -62,6 +143,7 @@ export interface Group {
   characterIds: string[];
   characterRoles?: Record<string, string>; // characterId -> role description
   folderIds: string[];
+  lorebookIds?: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -157,6 +239,9 @@ export interface ChatSession {
   rollingSummary?: string; // compressed rolling summary of older messages
   lastSummarizedMsgId?: string; // id of the latest message covered by rolling summary
   sceneState?: SceneState; // persistent location anchor + actors/clothing for scene generation
+  lorebookIds?: string[];
+  lorebookTimers?: Record<string, LorebookTimerState>;
+  lastContextUsage?: ContextUsageBreakdown;
   createdAt: number;
   updatedAt: number;
 }
@@ -264,6 +349,8 @@ export interface AppSettings {
   /** Name the AI should use for the person chatting when no persona is selected for the chat. */
   userName?: string;
   localHubUrl?: string;
+  localHubKey?: string;
+  showContextIndicator?: boolean;
   /** Automatically check GitHub Releases for app updates on startup. */
   autoCheckUpdates?: boolean;
   /** Timestamp of the last GitHub update check. */

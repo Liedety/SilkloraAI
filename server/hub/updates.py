@@ -30,6 +30,26 @@ def _parse_version(raw: str) -> Tuple[Tuple[int, ...], str]:
     return tuple(parts[:4]), pre.strip().lower()
 
 
+def _compare_prerelease(pre_a: str, pre_b: str) -> int:
+    if pre_a == pre_b:
+        return 0
+    parts_a = pre_a.split(".")
+    parts_b = pre_b.split(".")
+    for x, y in zip(parts_a, parts_b):
+        if x == y:
+            continue
+        x_num = x.isdigit()
+        y_num = y.isdigit()
+        if x_num and y_num:
+            return 1 if int(x) > int(y) else -1
+        if x_num != y_num:
+            return -1 if x_num else 1
+        return 1 if x > y else -1
+    if len(parts_a) == len(parts_b):
+        return 0
+    return 1 if len(parts_a) > len(parts_b) else -1
+
+
 def compare_versions(a: str, b: str) -> int:
     """Compare two semantic version tags. Returns >0 if a > b, <0 if a < b, 0 if equal."""
     pa, pre_a = _parse_version(a)
@@ -41,7 +61,7 @@ def compare_versions(a: str, b: str) -> int:
     if pre_a and not pre_b:
         return -1
     if pre_a != pre_b:
-        return 1 if pre_a > pre_b else -1
+        return _compare_prerelease(pre_a, pre_b)
     return 0
 
 

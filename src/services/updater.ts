@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.2.0-beta.1';
 export const GITHUB_REPO = 'Liedety/SilkloraAI';
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 export const GITHUB_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
@@ -83,6 +83,29 @@ function parseSemver(raw: string): ParsedSemver {
  * Compares two version strings (e.g. "2.1.0" vs "v2.2.0").
  * Returns > 0 if a > b, < 0 if a < b, 0 if equal.
  */
+function comparePrerelease(preA: string, preB: string): number {
+  const partsA = preA.toLowerCase().split('.');
+  const partsB = preB.toLowerCase().split('.');
+  const n = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < n; i++) {
+    if (i >= partsA.length) return -1;
+    if (i >= partsB.length) return 1;
+    const x = partsA[i];
+    const y = partsB[i];
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      return Number(x) > Number(y) ? 1 : -1;
+    }
+    if (xNum !== yNum) {
+      return xNum ? -1 : 1;
+    }
+    return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
 export function compareSemver(a: string, b: string): number {
   const pa = parseSemver(a);
   const pb = parseSemver(b);
@@ -95,7 +118,7 @@ export function compareSemver(a: string, b: string): number {
   if (!pa.pre && pb.pre) return 1;
   if (pa.pre && !pb.pre) return -1;
   if (pa.pre && pb.pre && pa.pre !== pb.pre) {
-    return pa.pre > pb.pre ? 1 : -1;
+    return comparePrerelease(pa.pre, pb.pre);
   }
   return 0;
 }
