@@ -31,6 +31,8 @@ import { ImageCropperModal } from '../components/ImageCropperModal';
 import { AvatarImage } from '../components/AvatarImage';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
+import { LorebookPicker } from '../components/LorebookPicker';
+import { CharacterGeneratorModal } from './characters/CharacterGeneratorModal';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import {
   describeCharacterPhotoWithVision,
@@ -116,6 +118,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   const [chatBackgroundOffset, setChatBackgroundOffset] = useState<ImageCropOffset>({ x: 0, y: 0, scale: 1 });
   const [emotions, setEmotions] = useState<CharacterEmotion[]>([]);
   const [imageGen, setImageGen] = useState<CharacterImageGenConfig>(DEFAULT_IMAGE_GEN);
+  const [lorebookIds, setLorebookIds] = useState<string[]>([]);
   const [availableLoras, setAvailableLoras] = useState<LocalLoraItem[]>([]);
   const [activeHubImageModel, setActiveHubImageModel] = useState<{ filename: string; family: string; variant?: string; format?: string } | null>(null);
   const [trainableCheckpoints, setTrainableCheckpoints] = useState<TrainableCheckpointItem[]>([]);
@@ -162,6 +165,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     chatBackgroundOffset: { x: 0, y: 0, scale: 1 } as ImageCropOffset,
     emotions: [] as CharacterEmotion[],
     imageGen: DEFAULT_IMAGE_GEN as CharacterImageGenConfig,
+    lorebookIds: [] as string[],
   });
 
   const syncFormRef = (updates: Partial<typeof currentFormRef.current>) => {
@@ -215,6 +219,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     setChatBackgroundOffset({ x: 0, y: 0, scale: 1 });
     setEmotions([]);
     setImageGen(DEFAULT_IMAGE_GEN);
+    setLorebookIds([]);
     setEditorTab('basic');
     setLoraTrainJob(null);
     syncFormRef({
@@ -231,6 +236,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       chatBackgroundOffset: { x: 0, y: 0, scale: 1 },
       emotions: [],
       imageGen: DEFAULT_IMAGE_GEN,
+      lorebookIds: [],
     });
     setShowEditModal(true);
   };
@@ -251,8 +257,10 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     setChatBackgroundOffset(char.chatBackgroundOffset || { x: 0, y: 0, scale: 1 });
     const loadedEmotions = char.emotions || [];
     const loadedImgGen: CharacterImageGenConfig = { ...DEFAULT_IMAGE_GEN, ...(char.imageGen || {}) };
+    const loadedLorebookIds = char.lorebookIds || [];
     setEmotions(loadedEmotions);
     setImageGen(loadedImgGen);
+    setLorebookIds(loadedLorebookIds);
     setEditorTab('basic');
     setLoraTrainJob(null);
     syncFormRef({
@@ -269,6 +277,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       chatBackgroundOffset: char.chatBackgroundOffset || { x: 0, y: 0, scale: 1 },
       emotions: loadedEmotions,
       imageGen: loadedImgGen,
+      lorebookIds: loadedLorebookIds,
     });
     setShowEditModal(true);
   };
@@ -300,6 +309,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       chatBackgroundOffset: data.chatBackgroundOffset,
       emotions: data.emotions,
       imageGen: data.imageGen,
+      lorebookIds: data.lorebookIds,
       createdAt: editingCharacterId ? (await db.characters.get(editingCharacterId))?.createdAt || Date.now() : Date.now(),
       updatedAt: Date.now(),
     };
@@ -396,7 +406,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     stopLoraPolling();
     loraPollTimerRef.current = setInterval(async () => {
       try {
-        const st = await fetchLoraTrainStatus(hubUrl);
+        const st = await fetchLoraTrainStatus(hubUrl, settings?.localHubKey);
         if (st?.job) {
           setLoraTrainJob(st.job);
           if (st.job.status === 'done') {
@@ -422,10 +432,11 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
   const loadLocalLoras = async (checkActiveJob = true) => {
     const hubUrl = settings?.localHubUrl;
+    const hubKey = settings?.localHubKey;
     setLorasStartedAt(Date.now());
     setIsLoadingLoras(true);
     try {
-      const res = await fetchLocalLoras(hubUrl);
+      const res = await fetchLocalLoras(hubUrl, hubKey);
       setAvailableLoras((res.loras || []).filter((l) => !l.is_full_model));
       setLoraTrainerInfo(res.trainer || null);
       setActiveHubImageModel(res.active_image_model || null);
@@ -433,7 +444,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       setInferenceOnlyModels(res.inference_only_models || []);
       setReadyHubModels(res.ready_models || []);
       if (checkActiveJob && hubUrl) {
-        const st = await fetchLoraTrainStatus(hubUrl).catch(() => null);
+        const st = await fetchLoraTrainStatus(hubUrl, hubKey).catch(() => null);
         if (st?.job && (st.job.status === 'preparing' || st.job.status === 'training')) {
           setLoraTrainStartedAt(st.job.started_at ? st.job.started_at * 1000 : Date.now());
           setLoraTrainJob(st.job);
@@ -470,7 +481,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         images: samples.map((dataUrl) => ({ dataUrl, caption: imageGen.appearancePrompt || '' })),
         base_model: selectedTrainBaseModel || undefined,
         caption: imageGen.appearancePrompt || '',
-      });
+      }, settings?.localHubKey);
       setLoraTrainJob(job);
       startLoraStatusPolling(hubUrl, trig);
     } catch (err: any) {
@@ -487,6 +498,14 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       const card = parseCharacterCardFile(file.name, new Uint8Array(buf), file.type);
       const initialFolder = selectedFolderId && selectedFolderId !== 'none' ? selectedFolderId : null;
       const importedImgGen: CharacterImageGenConfig = { ...DEFAULT_IMAGE_GEN, ...(card.imageGen || {}) };
+      const importedBookIds: string[] = [];
+      if (card.characterBook) {
+        await db.lorebooks.put(card.characterBook.book);
+        if (card.characterBook.entries.length > 0) {
+          await db.lorebookEntries.bulkPut(card.characterBook.entries);
+        }
+        importedBookIds.push(card.characterBook.book.id);
+      }
       setEditingCharacterId(null);
       setName(card.name);
       setDescription(card.description);
@@ -501,6 +520,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       setChatBackgroundOffset({ x: 0, y: 0, scale: 1 });
       setEmotions([]);
       setImageGen(importedImgGen);
+      setLorebookIds(importedBookIds);
       syncFormRef({
         name: card.name,
         description: card.description,
@@ -515,6 +535,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         chatBackgroundOffset: { x: 0, y: 0, scale: 1 },
         emotions: [],
         imageGen: importedImgGen,
+        lorebookIds: importedBookIds,
       });
       onDirtyChange(true, handleSaveCharacter);
       setShowEditModal(true);
@@ -523,8 +544,17 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     }
   };
 
-  const exportCharacterRecord = (tempChar: Character) => {
-    const json = exportCharacterCardV2Json(tempChar);
+  const exportCharacterRecord = async (tempChar: Character) => {
+    let attachedBook = null;
+    const firstBookId = tempChar.lorebookIds?.[0];
+    if (firstBookId) {
+      const book = await db.lorebooks.get(firstBookId);
+      if (book) {
+        const entries = await db.lorebookEntries.where('lorebookId').equals(book.id).toArray();
+        attachedBook = { book, entries };
+      }
+    }
+    const json = exportCharacterCardV2Json(tempChar, attachedBook);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -547,6 +577,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       greeting: data.greeting.trim(),
       greetingEnabled: data.greetingEnabled,
       avatar: data.avatar,
+      lorebookIds: data.lorebookIds,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
@@ -1348,6 +1379,16 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                       className="w-full px-3.5 py-2.5 bg-silk-900 border hairline-border rounded-lg text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30 leading-relaxed resize-none font-mono"
                     />
                   </div>
+
+                  <LorebookPicker
+                    language={language}
+                    selectedIds={lorebookIds}
+                    onChange={(nextIds) => {
+                      setLorebookIds(nextIds);
+                      syncFormRef({ lorebookIds: nextIds });
+                      onDirtyChange(true, handleSaveCharacter);
+                    }}
+                  />
                 </>
               )}
 
@@ -1803,7 +1844,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                                       onClick={async () => {
                                         setSwitchingHubModel(true);
                                         try {
-                                          await selectLocalImageModel(settings?.localHubUrl, compatReady.filename);
+                                          await selectLocalImageModel(settings?.localHubUrl, compatReady.filename, settings?.localHubKey);
                                           await loadLocalLoras(false);
                                         } catch (err: any) {
                                           alert(err?.message || 'Switch failed');
@@ -2003,161 +2044,26 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         </div>
       )}
 
-      {/* AI Generator Modal */}
-      {showGeneratorModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-fade-in">
-          <div className="w-full max-w-sm max-h-[90vh] bg-silk-900 border hairline-border rounded-2xl flex flex-col overflow-hidden">
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b hairline-border">
-              <div className="flex items-center gap-2">
-                <Wand2 className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-                <h3 className="font-medium text-sm text-[#ededee]">{t.generatorTitle}</h3>
-              </div>
-              <button
-                onClick={() => setShowGeneratorModal(false)}
-                className="p-1.5 text-silk-400 hover:text-[#ededee] rounded-lg"
-              >
-                <X className="w-4 h-4" strokeWidth={1.6} />
-              </button>
-            </div>
-
-            {/* Content */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* Concept textarea with @ mention helper */}
-              <div className="relative">
-                <label className="block text-xs font-medium text-silk-300 mb-1.5">
-                  {t.generatorConcept}
-                </label>
-                <textarea
-                  rows={3}
-                  value={genConcept}
-                  onChange={handleConceptChange}
-                  placeholder={t.generatorConceptPlaceholder}
-                  className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30 resize-none"
-                />
-
-                {/* @ Mention Autocomplete dropdown */}
-                {showMentionDropdown && (
-                  <div className="absolute left-0 right-0 top-full mt-1 z-20 bg-silk-900 border hairline-border rounded-xl overflow-hidden max-h-36 overflow-y-auto text-xs shadow-xl">
-                    <div className="px-3 py-2 text-[11px] font-medium text-silk-400 border-b hairline-border">
-                      {t.linkLoreHeader}
-                    </div>
-                    {characters.map((c) => (
-                      <button
-                        key={c.id}
-                        onClick={() => handleSelectMention(c.name)}
-                        type="button"
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-silk-850 text-left text-silk-200"
-                      >
-                        <AtSign className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
-                        <span className="font-medium">{c.name}</span>
-                        <span className="text-[11px] text-silk-500">{t.navCharacters}</span>
-                      </button>
-                    ))}
-                    {groups.map((g) => (
-                      <button
-                        key={g.id}
-                        onClick={() => handleSelectMention(g.name)}
-                        type="button"
-                        className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-silk-850 text-left text-silk-200"
-                      >
-                        <AtSign className="w-3.5 h-3.5 theme-accent-text" strokeWidth={1.6} />
-                        <span className="font-medium">{g.name}</span>
-                        <span className="text-[11px] text-silk-500">{t.navGroups}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-silk-300 mb-1.5">{t.generatorDo}</label>
-                <input
-                  type="text"
-                  value={genDo}
-                  onChange={(e) => setGenDo(e.target.value)}
-                  placeholder={t.generatorDoPlaceholder}
-                  className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-silk-300 mb-1.5">{t.generatorDont}</label>
-                <input
-                  type="text"
-                  value={genDont}
-                  onChange={(e) => setGenDont(e.target.value)}
-                  placeholder={t.generatorDontPlaceholder}
-                  className="w-full px-3 py-2 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
-                />
-              </div>
-
-              {/* Photo reference upload */}
-              <div>
-                <label className="block text-xs font-medium text-silk-300 mb-1.5">{t.referencePhoto}</label>
-                <div className="flex items-center gap-3">
-                  {genPhotoRef ? (
-                    <div className="relative w-12 h-12 rounded-lg overflow-hidden border hairline-border shrink-0">
-                      <img src={genPhotoRef} alt="Ref" className="w-full h-full object-cover" />
-                      <button
-                        onClick={() => setGenPhotoRef('')}
-                        className="absolute top-0 right-0 p-0.5 bg-black/75 text-white"
-                      >
-                        <X className="w-3 h-3" strokeWidth={1.6} />
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-silk-850 border border-dashed hairline-border text-xs text-silk-200 hover:text-[#ededee] cursor-pointer">
-                      <Camera className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-                      <span>{t.attachPhotoRef}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const r = new FileReader();
-                          r.onload = (ev) => setGenPhotoRef(ev.target?.result as string);
-                          r.readAsDataURL(file);
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-                </div>
-              </div>
-              {isGenerating && (
-                <ActivityProgressBar
-                  accent="violet"
-                  language={language}
-                  label={t.generating}
-                  startedAt={genStartedAt}
-                />
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="p-3 border-t hairline-border flex justify-end gap-2 bg-silk-900">
-              <button
-                onClick={() => setShowGeneratorModal(false)}
-                type="button"
-                className="px-3 py-1.5 text-xs text-silk-400 hover:text-[#ededee] rounded-lg"
-              >
-                {t.cancel}
-              </button>
-              <button
-                onClick={handleRunAiGenerator}
-                disabled={isGenerating || !genConcept.trim()}
-                type="button"
-                className="flex items-center gap-1.5 px-4 py-2 btn-primary disabled:opacity-50 rounded-lg text-xs font-medium"
-              >
-                <Wand2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                <span>{isGenerating ? t.generating : t.generateButton}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CharacterGeneratorModal
+        isOpen={showGeneratorModal}
+        language={language}
+        characters={characters}
+        groups={groups}
+        genConcept={genConcept}
+        onChangeConcept={handleConceptChange}
+        showMentionDropdown={showMentionDropdown}
+        onSelectMention={handleSelectMention}
+        genDo={genDo}
+        onChangeDo={setGenDo}
+        genDont={genDont}
+        onChangeDont={setGenDont}
+        genPhotoRef={genPhotoRef}
+        onChangePhotoRef={setGenPhotoRef}
+        isGenerating={isGenerating}
+        genStartedAt={genStartedAt}
+        onClose={() => setShowGeneratorModal(false)}
+        onRunGenerator={handleRunAiGenerator}
+      />
 
       {/* Image Cropper Modal */}
       <ImageCropperModal

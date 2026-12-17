@@ -166,54 +166,96 @@ class DownloadManager:
     def _fetch(self, repo_id, spec, target, base_bytes, window, retry=True) -> int:
         url = spec.get("url") or f"{HF_URL}/{repo_id}/resolve/main/{spec['filename']}"
         part = target.with_name(target.name + ".part")
-        resume_from = part.stat().st_size if part.exists() else 0
-        headers = _headers()
-        if resume_from:
-            headers["Range"] = f"bytes={resume_from}-"
-        logger.info(f"Downloading {spec['filename']} from {repo_id}" + (f" (resuming at {resume_from} bytes)" if resume_from else ""))
-        with requests.get(url, headers=headers, stream=True, timeout=30, allow_redirects=True) as resp:
-            if resp.status_code == 416 and retry:
-                part.unlink(missing_ok=True)
-                return self._fetch(repo_id, spec, target, base_bytes, window, retry=False)
-            resp.raise_for_status()
-            if resume_from and resp.status_code != 206:
-                resume_from = 0
-            expected = int(resp.headers.get("content-length", 0)) + resume_from
-            with self._lock:
-                if self._task and not self._task["total_bytes"] and expected:
-                    self._task["total_bytes"] = base_bytes + expected
-            mode = "ab" if resume_from else "wb"
-            written = resume_from
-            with open(part, mode) as f:
-                for chunk in resp.iter_content(chunk_size=CHUNK):
-                    if self._cancel.is_set():
-                        logger.info("Download cancelled")
-                        self._finish("cancelled")
-                        return -1
-                    if not chunk:
+        max_attempts = 4 if retry else 2
+        attempt = 0
+        written = 0
+
+        while attempt < max_attempts:
+            attempt += 1
+            if self._cancel.is_set():
+                logger.info("Download cancelled")
+                self._finish("cancelled")
+                return -1
+
+            resume_from = part.stat().st_size if part.exists() else 0
+            if resume_from > 0:
+                with self._lock:
+                    if self._task:
+                        total = self._task["total_bytes"]
+                        done_now = base_bytes + resume_from
+                        self._task.update(
+                            downloaded_bytes=done_now,
+                            percent=round(done_now * 100 / total, 1) if total else 0.0,
+                        )
+
+            headers = _headers()
+            if resume_from:
+                headers["Range"] = f"bytes={resume_from}-"
+            logger.info(
+                f"Downloading {spec['filename']} from {repo_id}"
+                + (f" (resuming at {resume_from} bytes)" if resume_from else "")
+            )
+            try:
+                with requests.get(url, headers=headers, stream=True, timeout=(15, 60), allow_redirects=True) as resp:
+                    if resp.status_code == 416 and retry:
+                        part.unlink(missing_ok=True)
+                        retry = False
                         continue
-                    f.write(chunk)
-                    written += len(chunk)
-                    now = time.time()
-                    window.append((now, len(chunk)))
-                    while window and now - window[0][0] > 4:
-                        window.pop(0)
-                    span = max(0.5, now - window[0][0]) if window else 1
-                    speed = sum(n for _, n in window) / span
-                    done = base_bytes + written
+                    resp.raise_for_status()
+                    if resume_from and resp.status_code != 206:
+                        resume_from = 0
+                    expected = int(resp.headers.get("content-length", 0)) + resume_from
                     with self._lock:
-                        if self._task:
-                            total = self._task["total_bytes"] or (base_bytes + expected)
-                            self._task.update(
-                                downloaded_bytes=done,
-                                percent=round(done * 100 / total, 1) if total else 0.0,
-                                speed_bps=speed,
-                                eta_sec=int((total - done) / speed) if speed > 0 and total else None,
-                            )
-        if expected and part.stat().st_size != expected:
-            raise RuntimeError("incomplete_download")
-        part.replace(target)
-        return base_bytes + written
+                        if self._task and not self._task["total_bytes"] and expected:
+                            self._task["total_bytes"] = base_bytes + expected
+                    mode = "ab" if resume_from else "wb"
+                    written = resume_from
+                    with open(part, mode) as f:
+                        for chunk in resp.iter_content(chunk_size=CHUNK):
+                            if self._cancel.is_set():
+                                logger.info("Download cancelled")
+                                self._finish("cancelled")
+                                return -1
+                            if not chunk:
+                                continue
+                            f.write(chunk)
+                            written += len(chunk)
+                            now = time.time()
+                            window.append((now, len(chunk)))
+                            while window and now - window[0][0] > 4:
+                                window.pop(0)
+                            span = max(0.5, now - window[0][0]) if window else 1
+                            speed = sum(n for _, n in window) / span
+                            done = base_bytes + written
+                            with self._lock:
+                                if self._task:
+                                    total = self._task["total_bytes"] or (base_bytes + expected)
+                                    self._task.update(
+                                        downloaded_bytes=done,
+                                        percent=round(done * 100 / total, 1) if total else 0.0,
+                                        speed_bps=speed,
+                                        eta_sec=int((total - done) / speed) if speed > 0 and total else None,
+                                    )
+                if expected and part.stat().st_size != expected:
+                    raise RuntimeError("incomplete_download")
+                part.replace(target)
+                return base_bytes + written
+            except (requests.RequestException, OSError, RuntimeError) as exc:
+                if self._cancel.is_set():
+                    logger.info("Download cancelled")
+                    self._finish("cancelled")
+                    return -1
+                if isinstance(exc, RuntimeError) and str(exc) != "incomplete_download":
+                    raise
+                if attempt >= max_attempts:
+                    raise
+                wait_s = min(4, 2 * attempt)
+                logger.warning(f"Download stream interrupted ({exc}), retrying in {wait_s}s ({attempt}/{max_attempts - 1})...")
+                if self._cancel.wait(timeout=wait_s):
+                    logger.info("Download cancelled")
+                    self._finish("cancelled")
+                    return -1
+        raise RuntimeError("incomplete_download")
 
 
 downloads = DownloadManager()

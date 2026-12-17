@@ -11,13 +11,18 @@ import platform
 import re
 import shutil
 import subprocess
+import threading
 import time
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 import psutil
 
+from . import settings as settings_mod
+
 GIB = 1024 ** 3
 
+_static_lock = threading.Lock()
 _static_cache: Dict[str, Any] = {}
 _STATIC_TTL_SEC = 600
 
@@ -139,10 +144,106 @@ def _estimate_wmi_nvidia_vram(name: str, raw_ram: int = 0) -> int:
     return max(int(raw_ram or 0), 4 * GIB)
 
 
-def _detect_windows_wmi_nvidia() -> Optional[Dict[str, Any]]:
-    """Fallback when nvidia-smi is not in PATH or blocked on Windows."""
+_DISCRETE_GPU_RE = re.compile(
+    r"(?:"
+    r"\brx\s*\d{3,4}(?:\s*(?:xt|xtx|gre|m|s))?\b"
+    r"|\bradeon\s+pro\s+[vw]\d*\b"
+    r"|\bradeon\s+(?:vii|fury)\b"
+    r"|\bradeon\s+vega\s+(?:56|64|frontier)\b"
+    r"|\binstinct\b"
+    r"|\barc(?:\s*\(tm\)|\s*™)?\s*[ab]\d{3}\b"
+    r"|\bdata\s+center\s+gpu\b"
+    r"|\b(?:geforce|rtx|gtx|quadro|tesla|titan)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_INTEGRATED_GPU_RE = re.compile(
+    r"(?:"
+    r"\bradeon(?:\s*\(tm\))?\s*graphics\b"
+    r"|\bradeon\s+vega(?:\s*\d+)?\s*graphics\b"
+    r"|\bvega\s*\d+\s*graphics\b"
+    r"|\buhd\s+graphics\b"
+    r"|\bhd\s+graphics\b"
+    r"|\biris\b"
+    r"|\bintel\(r\)\s*arc\(tm\)\s*graphics\b"
+    r"|\bapu\b"
+    r"|\bmicrosoft\s+basic\b"
+    r"|\bllvmpipe\b"
+    r"|\bvirgl\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_VIRTUAL_ADAPTER_RE = re.compile(
+    r"(?:microsoft\s+basic|remote\s+desktop|parsec|citrix|virtual\s+display|spacedesk|indirect\s+display|mirror\s+driver)",
+    re.IGNORECASE,
+)
+
+
+def classify_gpu_vendor(name: str, pnp_id: str = "") -> str:
+    pnp = (pnp_id or "").upper()
+    if "VEN_10DE" in pnp:
+        return "nvidia"
+    if "VEN_1002" in pnp:
+        return "amd"
+    if "VEN_8086" in pnp:
+        return "intel"
+    low = (name or "").lower()
+    if any(k in low for k in ("nvidia", "geforce", "rtx", "gtx", "quadro", "tesla")):
+        return "nvidia"
+    if any(k in low for k in ("amd", "radeon", "firepro", "instinct")) or low.startswith("ati "):
+        return "amd"
+    if any(k in low for k in ("intel", "arc", "uhd graphics", "hd graphics", "iris")):
+        return "intel"
+    return "other"
+
+
+def is_integrated_gpu(name: str, vram_total: int = 0, vendor: str = "") -> bool:
+    """Return True if the adapter is integrated / software / < 2 GiB VRAM."""
+    if 0 < vram_total < 2 * GIB:
+        return True
+    discrete = bool(_DISCRETE_GPU_RE.search(name or ""))
+    if discrete:
+        return False
+    if _INTEGRATED_GPU_RE.search(name or ""):
+        return True
+    low = (name or "").lower()
+    if vendor in ("amd", "intel") and "graphics" in low and vram_total == 0:
+        return True
+    return False
+
+
+def _estimate_gpu_vram(name: str, vendor: str, raw_ram: int = 0) -> int:
+    if vendor == "nvidia":
+        return _estimate_wmi_nvidia_vram(name, raw_ram)
+    low = (name or "").lower()
+    explicit_gb = re.search(r"(?:\b|_)((?:3|4|6|8|10|11|12|16|20|24|32|48))\s*gb\b", low)
+    if explicit_gb:
+        return int(explicit_gb.group(1)) * GIB
+    if "7900 xtx" in low:
+        return 24 * GIB
+    if "7900 xt" in low:
+        return 20 * GIB
+    if any(x in low for x in ("7900 gre", "7800 xt", "9070", "6950", "6900", "6800", "7600 xt", "a770")):
+        return 16 * GIB
+    if any(x in low for x in ("7700 xt", "6750", "6700", "b580")):
+        return 12 * GIB
+    if "b570" in low:
+        return 10 * GIB
+    if any(x in low for x in ("rx 7600", "rx 6650", "rx 6600", "rx 5700", "rx 590", "rx 580", "a750", "a580")):
+        return 8 * GIB
+    if any(x in low for x in ("rx 5600", "a380")):
+        return 6 * GIB
+    if any(x in low for x in ("rx 6500", "rx 6400", "rx 5500", "rx 570", "a310")):
+        return 4 * GIB
+    return int(raw_ram or 0)
+
+
+def _detect_windows_gpus() -> List[Dict[str, Any]]:
+    """Query Win32_VideoController + 64-bit registry memory size for all physical display adapters."""
     if os.name != "nt":
-        return None
+        return []
     ps_script = (
         "$reg = @{}; "
         "Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' "
@@ -151,33 +252,170 @@ def _detect_windows_wmi_nvidia() -> Optional[Dict[str, Any]]:
         "$reg[[string]$_.'DriverDesc'] = [int64]$_.'HardwareInformation.qwMemorySize' } }; "
         "Get-CimInstance Win32_VideoController | ForEach-Object { "
         "[PSCustomObject]@{ Name=$_.Name; AdapterRAM=$_.AdapterRAM; DriverVersion=$_.DriverVersion; "
-        "QwMemorySize=$reg[[string]$_.Name] } } | ConvertTo-Json -Compress"
+        "PNPDeviceID=$_.PNPDeviceID; QwMemorySize=$reg[[string]$_.Name] } } | ConvertTo-Json -Compress"
     )
     cmd = ["powershell", "-NoProfile", "-Command", ps_script]
+    gpus: List[Dict[str, Any]] = []
     try:
         out = subprocess.check_output(cmd, universal_newlines=True, timeout=6, stderr=subprocess.DEVNULL).strip()
         if not out:
-            return None
+            return []
         data = json.loads(out)
         items = data if isinstance(data, list) else [data]
         for item in items:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("Name") or "").strip()
-            if "nvidia" in name.lower() or "geforce" in name.lower() or "rtx" in name.lower() or "gtx" in name.lower():
-                raw_ram = int(item.get("AdapterRAM") or 0)
-                qw_mem = int(item.get("QwMemorySize") or 0)
+            if not name or _VIRTUAL_ADAPTER_RE.search(name):
+                continue
+            pnp = str(item.get("PNPDeviceID") or "")
+            vendor = classify_gpu_vendor(name, pnp)
+            if vendor == "other":
+                continue
+            raw_ram = int(item.get("AdapterRAM") or 0)
+            qw_mem = int(item.get("QwMemorySize") or 0)
+            if vendor == "nvidia":
                 vram_total = qw_mem if qw_mem >= 2 * GIB else _estimate_wmi_nvidia_vram(name, raw_ram)
-                return {
-                    "name": name,
-                    "count": 1,
-                    "vram_total": vram_total,
-                    "vram_free": int(vram_total * 0.88),
-                    "compute_cap": "",
-                    "driver": str(item.get("DriverVersion") or ""),
-                }
+            elif qw_mem > 0:
+                vram_total = qw_mem
+            else:
+                vram_total = _estimate_gpu_vram(name, vendor, raw_ram)
+            integrated = is_integrated_gpu(name, vram_total, vendor)
+            gpus.append({
+                "name": name,
+                "vendor": vendor,
+                "count": 1,
+                "vram_total": int(vram_total),
+                "vram_free": int(vram_total * 0.88) if vram_total > 0 else 0,
+                "integrated": integrated,
+                "compute_cap": "",
+                "driver": str(item.get("DriverVersion") or ""),
+            })
     except Exception:
         pass
+    return gpus
+
+
+def _read_sysfs_int(path: Path) -> int:
+    try:
+        return int(path.read_text(encoding="utf-8").strip(), 0)
+    except Exception:
+        return 0
+
+
+def _detect_linux_gpus() -> List[Dict[str, Any]]:
+    """Detect NVIDIA/AMD/Intel GPUs on Linux via sysfs DRM + lspci -nn."""
+    if os.name == "nt" or platform.system() == "Darwin":
+        return []
+    drm_by_slot: Dict[str, Dict[str, Any]] = {}
+    drm_root = Path("/sys/class/drm")
+    if drm_root.is_dir():
+        for dev_dir in sorted(drm_root.glob("card[0-9]*/device")):
+            if not dev_dir.is_dir():
+                continue
+            vendor_hex = ""
+            try:
+                vendor_hex = (dev_dir / "vendor").read_text(encoding="utf-8").strip().lower()
+            except Exception:
+                pass
+            slot = ""
+            try:
+                for line in (dev_dir / "uevent").read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("PCI_SLOT_NAME="):
+                        slot = line.split("=", 1)[1].strip().lower()
+                        break
+            except Exception:
+                pass
+            vram_tot = _read_sysfs_int(dev_dir / "mem_info_vram_total") or _read_sysfs_int(dev_dir / "lmem_total")
+            vram_used = _read_sysfs_int(dev_dir / "mem_info_vram_used")
+            key = slot or dev_dir.parent.name
+            drm_by_slot[key] = {
+                "vendor_hex": vendor_hex,
+                "vram_total": vram_tot,
+                "vram_used": vram_used,
+            }
+
+    gpus: List[Dict[str, Any]] = []
+    lspci_out = ""
+    if shutil.which("lspci"):
+        try:
+            lspci_out = subprocess.check_output(
+                ["lspci", "-nn"], universal_newlines=True, timeout=5, stderr=subprocess.DEVNULL
+            )
+        except Exception:
+            lspci_out = ""
+
+    pci_re = re.compile(
+        r"^([0-9a-fA-F:.]+)\s+(?:VGA compatible controller|3D controller|Display controller)[^:]*:\s*(.+?)\s*\[([0-9a-fA-F]{4}):[0-9a-fA-F]{4}\]",
+        re.MULTILINE,
+    )
+    matched_slots = set()
+    for match in pci_re.finditer(lspci_out):
+        slot_short = match.group(1).lower()
+        raw_name = match.group(2).strip()
+        ven_id = match.group(3).lower()
+        vendor = {"10de": "nvidia", "1002": "amd", "8086": "intel"}.get(ven_id) or classify_gpu_vendor(raw_name)
+        if vendor == "other":
+            continue
+        drm_info: Dict[str, Any] = {}
+        for slot_full, info in drm_by_slot.items():
+            if slot_full.endswith(slot_short):
+                drm_info = info
+                matched_slots.add(slot_full)
+                break
+        vram_tot = int(drm_info.get("vram_total") or 0)
+        if vram_tot <= 0:
+            vram_tot = _estimate_gpu_vram(raw_name, vendor, 0)
+        vram_used = int(drm_info.get("vram_used") or 0)
+        vram_free = max(0, vram_tot - vram_used) if vram_used > 0 and vram_tot >= vram_used else (int(vram_tot * 0.88) if vram_tot > 0 else 0)
+        gpus.append({
+            "name": raw_name,
+            "vendor": vendor,
+            "count": 1,
+            "vram_total": vram_tot,
+            "vram_free": vram_free,
+            "integrated": is_integrated_gpu(raw_name, vram_tot, vendor),
+            "compute_cap": "",
+            "driver": "",
+        })
+
+    if not gpus:
+        for slot_full, info in drm_by_slot.items():
+            if slot_full in matched_slots:
+                continue
+            vh = info.get("vendor_hex", "")
+            vendor = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}.get(vh, "other")
+            if vendor == "other":
+                continue
+            vram_tot = int(info.get("vram_total") or 0)
+            vram_used = int(info.get("vram_used") or 0)
+            vram_free = max(0, vram_tot - vram_used) if vram_used > 0 and vram_tot >= vram_used else (int(vram_tot * 0.88) if vram_tot > 0 else 0)
+            name = f"{vendor.upper()} GPU ({slot_full})"
+            gpus.append({
+                "name": name,
+                "vendor": vendor,
+                "count": 1,
+                "vram_total": vram_tot,
+                "vram_free": vram_free,
+                "integrated": vram_tot < 2 * GIB,
+                "compute_cap": "",
+                "driver": "",
+            })
+    return gpus
+
+
+def _detect_windows_wmi_nvidia() -> Optional[Dict[str, Any]]:
+    """Fallback when nvidia-smi is not in PATH or blocked on Windows."""
+    for item in _detect_windows_gpus():
+        if item.get("vendor") == "nvidia":
+            return {
+                "name": item["name"],
+                "count": 1,
+                "vram_total": item["vram_total"],
+                "vram_free": item["vram_free"],
+                "compute_cap": "",
+                "driver": item.get("driver", ""),
+            }
     return None
 
 
@@ -198,34 +436,94 @@ def detect_nvidia() -> Optional[Dict[str, Any]]:
     }
 
 
+def detect_gpus(nvidia_summary: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """Return all detected GPUs with vendor and integrated flags."""
+    gpus: List[Dict[str, Any]] = []
+    if os.name == "nt":
+        raw_list = _detect_windows_gpus()
+    elif platform.system() == "Darwin":
+        raw_list = []
+    else:
+        raw_list = _detect_linux_gpus()
+
+    if nvidia_summary:
+        gpus.append({
+            "name": nvidia_summary["name"],
+            "vendor": "nvidia",
+            "vram_total": nvidia_summary["vram_total"],
+            "vram_free": nvidia_summary["vram_free"],
+            "integrated": False,
+            "driver": nvidia_summary.get("driver", ""),
+            "compute_cap": nvidia_summary.get("compute_cap", ""),
+        })
+        for item in raw_list:
+            if item.get("vendor") != "nvidia":
+                gpus.append(item)
+    else:
+        gpus.extend(raw_list)
+
+    if _is_apple_silicon() and not any(g.get("vendor") == "apple" for g in gpus):
+        mem = psutil.virtual_memory()
+        usable = int(mem.total * 0.66)
+        gpus.append({
+            "name": "Apple Silicon (unified memory)",
+            "vendor": "apple",
+            "vram_total": usable,
+            "vram_free": min(usable, int(mem.available * 0.85)),
+            "integrated": False,
+            "driver": "",
+            "compute_cap": "",
+        })
+    return gpus
+
+
 def _is_apple_silicon() -> bool:
     return platform.system() == "Darwin" and platform.machine() == "arm64"
 
 
 def analyze_hardware(fresh_gpu: bool = True) -> Dict[str, Any]:
-    now = time.time()
-    if "static" not in _static_cache or now - _static_cache.get("at", 0) > _STATIC_TTL_SEC:
-        _static_cache["static"] = {
-            "cpu_name": platform.processor() or platform.machine(),
-            "cores": psutil.cpu_count(logical=False) or 4,
-            "threads": psutil.cpu_count(logical=True) or 8,
-            "arch": platform.machine(),
-            "nvidia": detect_nvidia(),
-        }
-        _static_cache["at"] = now
-    static = _static_cache["static"]
+    with _static_lock:
+        now = time.time()
+        if "static" not in _static_cache or now - _static_cache.get("at", 0) > _STATIC_TTL_SEC:
+            nv = detect_nvidia()
+            _static_cache["static"] = {
+                "cpu_name": platform.processor() or platform.machine(),
+                "cores": psutil.cpu_count(logical=False) or 4,
+                "threads": psutil.cpu_count(logical=True) or 8,
+                "arch": platform.machine(),
+                "nvidia": nv,
+                "gpus": detect_gpus(nv),
+            }
+            _static_cache["at"] = now
+        static = dict(_static_cache["static"])
 
     nvidia = static["nvidia"]
+    gpus = list(static.get("gpus") or [])
     if nvidia and fresh_gpu:
         live = detect_nvidia()
         if live:
             nvidia = live
-            static["nvidia"] = live
+            gpus = [{
+                "name": live["name"],
+                "vendor": "nvidia",
+                "vram_total": live["vram_total"],
+                "vram_free": live["vram_free"],
+                "integrated": False,
+                "driver": live.get("driver", ""),
+                "compute_cap": live.get("compute_cap", ""),
+            }] + [g for g in gpus if g.get("vendor") != "nvidia"]
+            with _static_lock:
+                if "static" in _static_cache:
+                    _static_cache["static"]["nvidia"] = live
+                    _static_cache["static"]["gpus"] = list(gpus)
 
+    allow_igpu = bool(settings_mod.get_all().get("allow_integrated_gpu"))
     mem = psutil.virtual_memory()
     gpu = {
         "has_gpu": False,
         "kind": "none",
+        "vendor": "other",
+        "integrated": False,
         "name": "",
         "count": 0,
         "vram_total": 0,
@@ -237,16 +535,46 @@ def analyze_hardware(fresh_gpu: bool = True) -> Dict[str, Any]:
         gpu.update(nvidia)
         gpu["has_gpu"] = True
         gpu["kind"] = "cuda"
+        gpu["vendor"] = "nvidia"
+        gpu["integrated"] = False
     elif _is_apple_silicon():
         usable = int(mem.total * 0.66)
         gpu.update(
             has_gpu=True,
             kind="metal",
+            vendor="apple",
+            integrated=False,
             name="Apple Silicon (unified memory)",
             count=1,
             vram_total=usable,
             vram_free=min(usable, int(mem.available * 0.85)),
         )
+    else:
+        vk_candidates = [g for g in gpus if g.get("vendor") in ("amd", "intel")]
+        discrete = [g for g in vk_candidates if not g.get("integrated")]
+        chosen = None
+        if discrete:
+            chosen = max(discrete, key=lambda g: g.get("vram_total") or 0)
+        elif allow_igpu and vk_candidates:
+            chosen = max(vk_candidates, key=lambda g: g.get("vram_total") or 0)
+        if chosen:
+            vram_tot = int(chosen.get("vram_total") or 0)
+            vram_free = int(chosen.get("vram_free") or 0)
+            if chosen.get("integrated") and vram_tot < 2 * GIB and mem.total >= 6 * GIB:
+                vram_tot = min(int(mem.total * 0.40), 6 * GIB)
+                vram_free = min(vram_tot, int(mem.available * 0.65))
+            gpu.update(
+                has_gpu=True,
+                kind="vulkan",
+                vendor=chosen.get("vendor", "other"),
+                integrated=bool(chosen.get("integrated")),
+                name=chosen.get("name", ""),
+                count=1,
+                vram_total=vram_tot,
+                vram_free=vram_free,
+                compute_cap="",
+                driver=chosen.get("driver", ""),
+            )
 
     return {
         "os": f"{platform.system()} {platform.release()}",
@@ -260,6 +588,7 @@ def analyze_hardware(fresh_gpu: bool = True) -> Dict[str, Any]:
             "arch": static["arch"],
         },
         "gpu": gpu,
+        "gpus": gpus,
     }
 
 

@@ -22,6 +22,7 @@ import { translations } from '../i18n';
 import { ImageCropperModal } from '../components/ImageCropperModal';
 import { AvatarImage } from '../components/AvatarImage';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
+import { LorebookPicker } from '../components/LorebookPicker';
 import { generateGroupWithAI, generateGroupRolesWithAI, getEffectiveAiConfig, getComponentAiConfig } from '../services/ai';
 
 interface GroupsViewProps {
@@ -68,6 +69,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
   const [characterRoles, setCharacterRoles] = useState<Record<string, string>>({});
   const [selectedFolderIds, setSelectedFolderIds] = useState<string[]>([]);
+  const [selectedLorebookIds, setSelectedLorebookIds] = useState<string[]>([]);
 
   // Synchronous form ref to prevent stale closures
   const currentFormRef = useRef({
@@ -82,6 +84,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
     characterIds: [] as string[],
     characterRoles: {} as Record<string, string>,
     folderIds: [] as string[],
+    lorebookIds: [] as string[],
   });
 
   const syncFormRef = (updates: Partial<typeof currentFormRef.current>) => {
@@ -120,6 +123,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
     setSelectedCharIds([]);
     setCharacterRoles({});
     setSelectedFolderIds([]);
+    setSelectedLorebookIds([]);
     setEditorTab('basic');
     syncFormRef({
       name: '',
@@ -133,6 +137,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
       characterIds: [],
       characterRoles: {},
       folderIds: [],
+      lorebookIds: [],
     });
     setShowEditModal(true);
   };
@@ -150,6 +155,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
     setSelectedCharIds(grp.characterIds || []);
     setCharacterRoles(grp.characterRoles || {});
     setSelectedFolderIds(grp.folderIds || []);
+    setSelectedLorebookIds(grp.lorebookIds || []);
     setEditorTab('basic');
     syncFormRef({
       name: grp.name,
@@ -163,6 +169,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
       characterIds: grp.characterIds || [],
       characterRoles: grp.characterRoles || {},
       folderIds: grp.folderIds || [],
+      lorebookIds: grp.lorebookIds || [],
     });
     setShowEditModal(true);
   };
@@ -321,6 +328,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
       characterIds: data.characterIds,
       characterRoles: data.characterRoles,
       folderIds: data.folderIds,
+      lorebookIds: data.lorebookIds,
       createdAt: editingGroupId ? (await db.groups.get(editingGroupId))?.createdAt || Date.now() : Date.now(),
       updatedAt: Date.now(),
     };
@@ -747,6 +755,16 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
                       }`}
                     />
                   </div>
+
+                  <LorebookPicker
+                    language={language}
+                    selectedIds={selectedLorebookIds}
+                    onChange={(nextIds) => {
+                      setSelectedLorebookIds(nextIds);
+                      syncFormRef({ lorebookIds: nextIds });
+                      onDirtyChange(true, handleSaveGroup);
+                    }}
+                  />
                 </>
               )}
 

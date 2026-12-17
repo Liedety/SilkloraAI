@@ -390,16 +390,37 @@
 
     async function api(path, options) {
         const opts = Object.assign({ headers: {} }, options || {});
+        const customTimeout = Number(opts.timeoutMs || 0);
+        delete opts.timeoutMs;
         if (opts.body && typeof opts.body !== "string") {
             opts.body = JSON.stringify(opts.body);
             opts.headers["Content-Type"] = "application/json";
+        }
+        const isExternalQuery = path.startsWith("/api/hf/")
+            || path.startsWith("/api/recommendations")
+            || path.startsWith("/api/assistant/")
+            || path.startsWith("/api/updates/");
+        const timeoutMs = customTimeout > 0
+            ? customTimeout
+            : (path.startsWith("/api/assistant/") ? 120000 : (path.startsWith("/api/recommendations") || path.startsWith("/api/hf/")) ? 45000 : 15000);
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        let timer = null;
+        let timedOut = false;
+        if (ctrl && !opts.signal) {
+            opts.signal = ctrl.signal;
+            timer = setTimeout(() => {
+                timedOut = true;
+                ctrl.abort();
+            }, timeoutMs);
         }
         let res;
         try {
             res = await fetch(path, opts);
         } catch (e) {
-            setOnline(false);
-            throw { status: 0, message: "network" };
+            if (!(timedOut && isExternalQuery)) setOnline(false);
+            throw { status: 0, message: timedOut ? "timeout" : "network" };
+        } finally {
+            if (timer) clearTimeout(timer);
         }
         setOnline(true);
         if (!res.ok) {
@@ -480,9 +501,11 @@
             const hw = state.hw;
             if (hw) {
                 hwEl.hidden = false;
-                const title = (hw.gpu && hw.gpu.has_gpu) ? hw.gpu.name : t("gpuNone");
-                const sub = (hw.gpu && hw.gpu.has_gpu)
-                    ? t("vramValue", { t: fmtGb(hw.gpu.vram_total), f: fmtGb(hw.gpu.vram_free) }) + " VRAM"
+                const allGpus = Array.isArray(hw.gpus) ? hw.gpus : [];
+                const activeGpu = hw.gpu && hw.gpu.has_gpu ? hw.gpu : null;
+                const title = activeGpu ? activeGpu.name : (allGpus[0] ? allGpus[0].name : t("gpuNone"));
+                const sub = activeGpu && activeGpu.vram_total > 0
+                    ? t("vramValue", { t: fmtGb(activeGpu.vram_total), f: fmtGb(activeGpu.vram_free) }) + " VRAM"
                     : t("ramValue", { t: fmtGb(hw.ram_total), a: fmtGb(hw.ram_available) }) + " RAM";
                 hwEl.innerHTML = "<strong>" + esc(title) + "</strong><span>" + esc(sub) + "</span>";
             } else {
@@ -584,6 +607,27 @@
         updateHome();
     }
 
+    async function triggerEngineRepair(btn) {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = t("repairGpuRunning");
+        }
+        showBanner(t("repairGpuStarted"));
+        try {
+            await api("/api/engine/repair", { method: "POST", timeoutMs: 8000 });
+        } catch (e) {
+            if (e && e.status >= 400) {
+                toast(e.message || t("error"));
+                if (btn) {
+                    btn.disabled = false;
+                    btn.innerHTML = ICONS.refresh + esc(t("repairGpuBtn"));
+                }
+                return;
+            }
+        }
+        state.sig = {};
+    }
+
     function stepHtml(cls, icon, title, text, action) {
         return '<div class="step ' + cls + '"><div class="step-icon">' + ICONS[icon] + '</div><div class="step-body"><div class="step-title">' +
             esc(title) + '</div><div class="step-text">' + esc(text) + "</div>" + (action || "") + "</div></div>";
@@ -601,11 +645,23 @@
 
         let enginesStep;
         if (!s.engine.available) {
-            enginesStep = stepHtml("bad", "alert", t("stepEnginesTitle"), t("stepEngineBad"));
+            enginesStep = stepHtml(
+                "bad",
+                "alert",
+                t("stepEnginesTitle"),
+                t("stepEngineBad"),
+                '<div class="step-action"><button type="button" class="btn primary small" id="homeRepairGpuBtn">' + ICONS.refresh + esc(t("repairGpuBtn")) + "</button></div>"
+            );
         } else if (gpuMissing) {
             const failed = ((s.engine_setup && s.engine_setup.attempts) || []).filter((a) => a.result === "failed" && a.reason);
             const reason = failed.length ? " " + t("engineReason", { r: failed[failed.length - 1].reason }) : "";
-            enginesStep = stepHtml("warn", "alert", t("stepEnginesTitle"), t("stepEngineGpuMissing") + reason);
+            enginesStep = stepHtml(
+                "warn",
+                "alert",
+                t("stepEnginesTitle"),
+                t("stepEngineGpuMissing") + reason,
+                '<div class="step-action"><button type="button" class="btn primary small" id="homeRepairGpuBtn">' + ICONS.refresh + esc(t("repairGpuBtn")) + "</button></div>"
+            );
         } else {
             const label = hasGpu
                 ? t("stepEnginesAllOk", { v: s.engine.version, t: sdOk ? sdTag : "auto" })
@@ -647,6 +703,8 @@
         if (state.sig.steps !== stepsHtml) {
             state.sig.steps = stepsHtml;
             $("#homeSteps").innerHTML = stepsHtml;
+            const repGpuBtn = $("#homeRepairGpuBtn");
+            if (repGpuBtn) repGpuBtn.onclick = () => triggerEngineRepair(repGpuBtn);
             const imgBtn = $("#homeOpenImgBtn");
             if (imgBtn) imgBtn.onclick = () => { state.modelsTab = "recommended"; state.kind = "image"; setView("models"); };
             const restoreBtn = $("#homeRestoreLlmBtn");
@@ -730,17 +788,27 @@
 
     function renderPhoneCard(s) {
         const adapter = selectedAdapter(s);
-        const url = "http://" + adapter.ip + ":" + s.port + "/v1";
-        const sig = JSON.stringify([url, s.network.adapters.map((a) => a.ip), state.lang]);
+        const authInfo = s.auth || {};
+        const authEnabled = Boolean(authInfo.enabled);
+        const authKey = String(authInfo.key || "");
+        const baseUrl = "http://" + adapter.ip + ":" + s.port + "/v1";
+        const qrUrl = (authEnabled && authKey) ? (baseUrl + "?key=" + encodeURIComponent(authKey)) : baseUrl;
+        const sig = JSON.stringify([qrUrl, authEnabled, authKey, s.network.adapters.map((a) => a.ip), state.lang]);
         if (state.sig.phone !== sig) {
             state.sig.phone = sig;
             const options = s.network.adapters.map((a) =>
                 '<option value="' + esc(a.ip) + '"' + (a.ip === adapter.ip ? " selected" : "") + ">" + esc(adapterLabel(a)) + "</option>").join("");
             $("#homePhone").innerHTML =
-                '<div class="card-head"><h2>' + t("connectTitle") + "</h2></div>" +
+                '<div class="card-head"><h2>' + t("connectTitle") + '</h2><span class="badge ' + (authEnabled ? "ok" : "warn") + '">' + esc(authEnabled ? t("authProtected") : t("authOpen")) + "</span></div>" +
                 '<div class="qr-wrap"><div class="qr-box" id="qrBox"></div><div class="qr-side">' +
-                '<div><span class="field-label">' + t("phoneAddress") + '</span><div class="url-row"><input type="text" readonly id="phoneUrl" value="' + esc(url) + '">' +
+                '<div><span class="field-label">' + t("phoneAddress") + '</span><div class="url-row"><input type="text" readonly id="phoneUrl" value="' + esc(baseUrl) + '">' +
                 '<button class="btn" id="copyUrl" title="' + t("copy") + '">' + ICONS.copy + "</button></div></div>" +
+                (authKey
+                    ? '<div><span class="field-label">' + t("authKeyLabel") + '</span><div class="url-row"><input type="text" readonly class="mono" id="authKeyInput" value="' + esc(authKey) + '">' +
+                      '<button class="btn" id="copyKey" title="' + t("copy") + '">' + ICONS.copy + "</button>" +
+                      '<button class="btn small" id="resetAuthKey">' + esc(t("authResetBtn")) + "</button></div></div>"
+                    : "") +
+                '<label class="check" style="margin-top:6px"><input type="checkbox" id="toggleAuth"' + (authEnabled ? " checked" : "") + "><span>" + esc(t("authToggleLabel")) + "</span></label>" +
                 (s.network.adapters.length > 1 ? '<div><span class="field-label">' + t("network") + '</span><select id="adapterSelect">' + options + "</select></div>" : "") +
                 (adapter.kind === "virtual" || adapter.kind === "loopback" ? '<div class="note warn">' + t("virtualWarn") + "</div>" : "") +
                 '<div class="small muted">' + t("connectHint1") + "<br>" + t("connectHint2") + "</div>" +
@@ -748,12 +816,48 @@
                 "</div></div>";
             const box = $("#qrBox");
             if (window.QRCode) {
-                new QRCode(box, { text: url, width: 170, height: 170, colorDark: "#0a0a0a", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.M });
+                new QRCode(box, { text: qrUrl, width: 170, height: 170, colorDark: "#0a0a0a", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.M });
             }
             $("#copyUrl").onclick = () => {
                 const done = () => { $("#copyUrl").innerHTML = ICONS.check; setTimeout(() => { $("#copyUrl").innerHTML = ICONS.copy; }, 1500); };
-                if (navigator.clipboard) navigator.clipboard.writeText(url).then(done); else { $("#phoneUrl").select(); document.execCommand("copy"); done(); }
+                if (navigator.clipboard) navigator.clipboard.writeText(baseUrl).then(done); else { $("#phoneUrl").select(); document.execCommand("copy"); done(); }
             };
+            const copyKeyBtn = $("#copyKey");
+            if (copyKeyBtn) {
+                copyKeyBtn.onclick = () => {
+                    const done = () => { copyKeyBtn.innerHTML = ICONS.check; setTimeout(() => { copyKeyBtn.innerHTML = ICONS.copy; }, 1500); };
+                    if (navigator.clipboard) navigator.clipboard.writeText(authKey).then(done); else { $("#authKeyInput").select(); document.execCommand("copy"); done(); }
+                };
+            }
+            const resetBtn = $("#resetAuthKey");
+            if (resetBtn) {
+                resetBtn.onclick = async () => {
+                    if (!confirm(t("authResetConfirm"))) return;
+                    resetBtn.disabled = true;
+                    try {
+                        await api("/api/auth/reset", { method: "POST" });
+                        toast(t("authResetDone"));
+                        state.sig.phone = "";
+                        refreshStatus();
+                    } catch (e) {
+                        toast(e.message || t("error"));
+                        resetBtn.disabled = false;
+                    }
+                };
+            }
+            const toggleAuth = $("#toggleAuth");
+            if (toggleAuth) {
+                toggleAuth.onchange = async () => {
+                    try {
+                        await api("/api/auth/enabled", { method: "POST", body: { enabled: toggleAuth.checked } });
+                        state.sig.phone = "";
+                        refreshStatus();
+                    } catch (e) {
+                        toast(e.message || t("error"));
+                        toggleAuth.checked = !toggleAuth.checked;
+                    }
+                };
+            }
             const select = $("#adapterSelect");
             if (select) select.onchange = () => { state.ip = select.value; state.sig.phone = ""; updateHome(); };
         }
@@ -2231,7 +2335,7 @@
         const box = $("#sysUpdates");
         if (!box) return;
         const u = state.updateInfo;
-        const curVer = (u && u.current_version) || (state.status && state.status.version) || "2.1.1";
+        const curVer = (u && u.current_version) || (state.status && state.status.version) || "";
         const latestVer = (u && u.latest_version) || "-";
 
         let statusHtml = "";
@@ -2291,10 +2395,13 @@
         const hw = state.hw;
         if (!hw || !$("#sysHardware")) return;
         const tiers = { ultra: "tierUltra", high: "tierHigh", mid: "tierMid", low: "tierLow", cpu: "tierCpu" };
+        const gpuLabel = hw.gpu.has_gpu
+            ? (hw.gpu.name + (hw.gpu.integrated ? " (" + t("gpuIntegratedBadge") + ")" : ""))
+            : t("gpuNone");
         const rows = [
-            [t("gpu"), hw.gpu.has_gpu ? hw.gpu.name : t("gpuNone")],
+            [t("gpu"), gpuLabel],
         ];
-        if (hw.gpu.has_gpu) rows.push([t("vram"), t("vramValue", { t: fmtGb(hw.gpu.vram_total), f: fmtGb(hw.gpu.vram_free) })]);
+        if (hw.gpu.has_gpu && hw.gpu.vram_total > 0) rows.push([t("vram"), t("vramValue", { t: fmtGb(hw.gpu.vram_total), f: fmtGb(hw.gpu.vram_free) })]);
         if (hw.gpu.driver) rows.push([t("driver"), hw.gpu.driver]);
         rows.push([t("ram"), t("ramValue", { t: fmtGb(hw.ram_total), a: fmtGb(hw.ram_available) })]);
         rows.push([t("cpu"), t("cpuValue", { c: hw.cpu.cores, t: hw.cpu.threads })]);
@@ -2311,6 +2418,7 @@
         const sdcpp = (s.image_engine && s.image_engine.sdcpp) || {};
         const lt = s.lora_trainer || {};
         const hasGpu = Boolean((state.hw && state.hw.gpu && state.hw.gpu.has_gpu) || e.gpu_offload);
+        const allowIgpu = Boolean((state.settings && state.settings.allow_integrated_gpu) || (s.settings && s.settings.allow_integrated_gpu));
 
         const llmBadge = !e.available
             ? '<span class="badge bad">' + t("backendNone") + "</span>"
@@ -2322,20 +2430,55 @@
             ? '<span class="badge ok">' + esc(t("compStatusGpuOk")) + "</span>"
             : (!lt.gpu_ok ? '<span class="badge">' + esc(t("compStatusLowVram")) + "</span>" : '<span class="badge">' + esc(t("compStatusStandby")) + "</span>");
 
-        let html = '<div class="card-head"><h2>' + t("engineTitle") + '</h2><span class="badge">v' + esc(s.version) + "</span></div>" +
+        const needsRepair = !e.available || Boolean(state.hw && state.hw.gpu && state.hw.gpu.has_gpu && !e.gpu_offload);
+        const engineName = (e.engine || "llama.cpp") + (e.version ? " " + e.version : "");
+        const accelLabel = e.accel ? " - " + t("engineAccelLabel", { a: String(e.accel).toUpperCase() }) : "";
+        const devList = Array.isArray(e.devices) ? e.devices : [];
+        const devHtml = devList.length
+            ? '<div style="margin-top:10px"><div class="small muted">' + esc(t("engineDevicesLabel")) + '</div>' +
+              devList.map((d) => '<div class="small mono">' + esc(d.id + ": " + d.name + (d.vram_mib ? " (" + Math.round(d.vram_mib / 1024 * 10) / 10 + " GB)" : "")) + "</div>").join("") +
+              "</div>"
+            : "";
+
+        let html = '<div class="card-head"><h2>' + t("engineTitle") + '</h2><div class="row" style="align-items:center"><span class="badge">v' + esc(s.version) + "</span>" +
+            (!needsRepair ? '<button type="button" class="btn small" id="sysRepairGpuBtn">' + ICONS.refresh + esc(t("repairGpuBtn")) + "</button>" : "") +
+            "</div></div>" +
             '<div class="comp-list">' +
-            '<div class="comp-row"><div><strong>' + esc(t("compLlmEngine")) + '</strong><div class="small muted">v' + esc(e.version || "-") + "</div></div>" + llmBadge + "</div>" +
+            '<div class="comp-row"><div><strong>' + esc(t("compLlmEngine")) + '</strong><div class="small muted">' + esc(engineName + accelLabel) + "</div></div>" + llmBadge + "</div>" +
             '<div class="comp-row"><div><strong>' + esc(t("compSceneEngine")) + '</strong><div class="small muted">' + esc(sdcpp.backend || sdcpp.tag || "sd-server") + "</div></div>" + sceneBadge + "</div>" +
             '<div class="comp-row"><div><strong>' + esc(t("compLoraEngine")) + '</strong></div>' + loraBadge + "</div>" +
             "</div>" +
-            '<div class="small muted" style="margin-top:12px">' + esc(t("engineLauncherNote")) + "</div>";
+            devHtml +
+            '<label class="check" style="margin-top:12px"><input type="checkbox" id="toggleAllowIgpu"' + (allowIgpu ? " checked" : "") + "><span>" + esc(t("allowIntegratedGpuLabel")) + "</span></label>" +
+            '<div class="small muted" style="margin-top:10px">' + esc(t("engineLauncherNote")) + "</div>";
 
         if (!e.available) {
-            html += '<div class="note bad" style="margin-top:12px">' + t("stepEngineBad") + "</div><details><summary>" + t("errTechnical") + "</summary><pre>" + esc(e.error) + "</pre></details>";
-        } else if (state.hw && state.hw.gpu.kind === "cuda" && !e.gpu_offload) {
-            html += '<div class="note warn" style="margin-top:12px">' + t("stepEngineGpuMissing") + "</div>";
+            html += '<div class="note bad" style="margin-top:12px">' + esc(t("stepEngineBad")) +
+                '<div style="margin-top:10px"><button type="button" class="btn primary small" id="sysRepairGpuBtn">' + ICONS.refresh + esc(t("repairGpuBtn")) + "</button></div>" +
+                "</div><details><summary>" + t("errTechnical") + "</summary><pre>" + esc(e.error) + "</pre></details>";
+        } else if (state.hw && state.hw.gpu.has_gpu && !e.gpu_offload) {
+            html += '<div class="note warn" style="margin-top:12px">' + esc(t("stepEngineGpuMissing")) +
+                '<div style="margin-top:10px"><button type="button" class="btn primary small" id="sysRepairGpuBtn">' + ICONS.refresh + esc(t("repairGpuBtn")) + "</button></div>" +
+                "</div>";
         }
         $("#sysEngine").innerHTML = html;
+        const sysRepBtn = $("#sysRepairGpuBtn");
+        if (sysRepBtn) sysRepBtn.onclick = () => triggerEngineRepair(sysRepBtn);
+        const igpuToggle = $("#toggleAllowIgpu");
+        if (igpuToggle) {
+            igpuToggle.onchange = async () => {
+                try {
+                    state.settings = await api("/api/settings", { method: "POST", body: { allow_integrated_gpu: igpuToggle.checked } });
+                    await refreshHardware();
+                    if (confirm(t("allowIntegratedGpuConfirm"))) {
+                        triggerEngineRepair($("#sysRepairGpuBtn"));
+                    }
+                } catch (err) {
+                    toast(err.message || t("error"));
+                    igpuToggle.checked = !igpuToggle.checked;
+                }
+            };
+        }
     }
 
     async function loadSettings() {
@@ -2460,8 +2603,19 @@
             if (state.view === "models" && was && (was.is_loading !== now.is_loading || was.model !== now.model || wasLoraStatus !== nowLoraStatus)) {
                 if (state.modelsTab === "installed") renderInstalled(); else if (state.modelsTab === "recommended" && state.rec[state.kind]) renderRecommended();
             }
-        } catch (e) { /* offline handled in api() */ }
-        polling = false;
+        } catch (e) {
+            if (e && e.status >= 400) {
+                showBanner(e.message || ("HTTP " + e.status));
+                if (!state.status) {
+                    const pill = $("#statusPill");
+                    const text = $("#statusPillText");
+                    if (pill) pill.className = "pill bad";
+                    if (text) text.textContent = "HTTP " + e.status;
+                }
+            }
+        } finally {
+            polling = false;
+        }
     }
 
     function renderAll() {
@@ -2569,56 +2723,69 @@
         document.body.appendChild(overlay);
     }
 
+    let pxSelectObserver = null;
+    let pxSelectTarget = null;
+
     function enhancePixelSelects(root) {
         const scope = root || $(".main-pane") || document;
-        $$("select", scope).forEach((select) => {
-            if (select.dataset.pxEnhanced === "1") {
-                const wrap = select.parentElement;
-                const btn = wrap && wrap.querySelector(".px-select-btn");
-                if (btn) {
-                    btn.disabled = select.disabled;
-                    const lbl = btn.querySelector(".px-select-btn-label");
-                    const chosen = select.options[select.selectedIndex];
-                    if (lbl && chosen) lbl.textContent = chosen.textContent || chosen.value;
+        const selects = $$("select", scope);
+        if (!selects.length) return;
+        if (pxSelectObserver) pxSelectObserver.disconnect();
+        try {
+            selects.forEach((select) => {
+                const chosen = select.options[select.selectedIndex];
+                const nextText = chosen ? (chosen.textContent || chosen.value) : "";
+                if (select.dataset.pxEnhanced === "1") {
+                    const wrap = select.parentElement;
+                    const btn = wrap && wrap.querySelector(".px-select-btn");
+                    if (btn) {
+                        if (btn.disabled !== select.disabled) btn.disabled = select.disabled;
+                        const lbl = btn.querySelector(".px-select-btn-label");
+                        if (lbl && lbl.textContent !== nextText) lbl.textContent = nextText;
+                    }
+                    return;
                 }
-                return;
-            }
-            select.dataset.pxEnhanced = "1";
-            const parent = select.parentElement;
-            if (!parent) return;
+                select.dataset.pxEnhanced = "1";
+                const parent = select.parentElement;
+                if (!parent) return;
 
-            const wrap = document.createElement("div");
-            wrap.className = "px-select-wrap";
-            parent.insertBefore(wrap, select);
-            wrap.appendChild(select);
-            select.classList.add("px-native-select");
+                const wrap = document.createElement("div");
+                wrap.className = "px-select-wrap";
+                parent.insertBefore(wrap, select);
+                wrap.appendChild(select);
+                select.classList.add("px-native-select");
 
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "px-select-btn";
-            btn.disabled = select.disabled;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "px-select-btn";
+                btn.disabled = select.disabled;
 
-            const labelSpan = document.createElement("span");
-            labelSpan.className = "px-select-btn-label";
-            const chosen = select.options[select.selectedIndex];
-            labelSpan.textContent = chosen ? (chosen.textContent || chosen.value) : "";
+                const labelSpan = document.createElement("span");
+                labelSpan.className = "px-select-btn-label";
+                labelSpan.textContent = nextText;
 
-            btn.appendChild(labelSpan);
-            btn.insertAdjacentHTML("beforeend", CHEVRON_SVG);
-            btn.onclick = () => openPixelSelectModal(select, btn);
-            wrap.appendChild(btn);
+                btn.appendChild(labelSpan);
+                btn.insertAdjacentHTML("beforeend", CHEVRON_SVG);
+                btn.onclick = () => openPixelSelectModal(select, btn);
+                wrap.appendChild(btn);
 
-            select.addEventListener("change", () => {
-                const opt = select.options[select.selectedIndex];
-                if (opt) labelSpan.textContent = opt.textContent || opt.value;
+                select.addEventListener("change", () => {
+                    const opt = select.options[select.selectedIndex];
+                    const txt = opt ? (opt.textContent || opt.value) : "";
+                    if (labelSpan.textContent !== txt) labelSpan.textContent = txt;
+                });
             });
-        });
+        } finally {
+            if (pxSelectObserver && pxSelectTarget) {
+                pxSelectObserver.observe(pxSelectTarget, { childList: true, subtree: true });
+            }
+        }
     }
 
-    let pxSelectObserver = null;
     function observePixelSelects() {
         const target = $(".main-pane") || document.body;
         if (!target || pxSelectObserver) return;
+        pxSelectTarget = target;
         let scheduled = false;
         pxSelectObserver = new MutationObserver(() => {
             if (scheduled) return;

@@ -52,12 +52,15 @@ import { translations } from '../i18n';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
+import { StorageAndBackupPanel } from './settings/StorageAndBackupPanel';
 import {
   fetchAvailableModels,
   fetchVisionModels,
   fetchImageModels,
   pingLocalServer,
   normalizeLocalServerUrl,
+  parseHubConnectString,
+  normalizeHubKey,
   AI_COMPONENTS,
   getComponentBackend,
   RP_SAMPLER_PRESETS,
@@ -142,11 +145,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [localServerUrl, setLocalServerUrl] = useState(
     settings?.localHubUrl || 'http://192.168.1.55:8080/v1'
   );
+  const [localHubKeyInput, setLocalHubKeyInput] = useState(settings?.localHubKey || '');
   const [isPinging, setIsPinging] = useState(false);
   const [pingResult, setPingResult] = useState<{
     ok: boolean;
     pingMs: number;
     activeModel?: string;
+    authRequired?: boolean;
     error?: string;
   } | null>(null);
 
@@ -156,26 +161,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [settings?.localHubUrl]);
 
+  useEffect(() => {
+    setLocalHubKeyInput(settings?.localHubKey || '');
+  }, [settings?.localHubKey]);
+
   const handleSetAiEngineMode = async (mode: 'cloud' | 'local') => {
     await db.settings.update('default', { aiEngineMode: mode });
   };
 
   const handleUpdateLocalServerUrl = async (val: string) => {
+    const parsed = parseHubConnectString(val);
+    if (parsed.key && /[?&]key=/i.test(val)) {
+      setLocalServerUrl(parsed.baseUrl);
+      setLocalHubKeyInput(parsed.key);
+      await db.settings.update('default', { localHubUrl: parsed.baseUrl, localHubKey: parsed.key });
+      return;
+    }
     setLocalServerUrl(val);
     await db.settings.update('default', { localHubUrl: val });
+  };
+
+  const handleUpdateLocalHubKey = async (val: string) => {
+    setLocalHubKeyInput(val);
+    await db.settings.update('default', { localHubKey: normalizeHubKey(val) });
   };
 
   const handlePingServer = async () => {
     setIsPinging(true);
     setPingResult(null);
     try {
-      const res = await pingLocalServer(localServerUrl);
+      const res = await pingLocalServer(localServerUrl, localHubKeyInput);
       setPingResult(res);
       if (res.ok) {
-        const normalized = normalizeLocalServerUrl(localServerUrl);
-        if (normalized !== localServerUrl) {
+        const parsed = parseHubConnectString(localServerUrl);
+        const normalized = parsed.baseUrl;
+        const cleanKey = normalizeHubKey(localHubKeyInput || parsed.key);
+        if (normalized !== localServerUrl || (cleanKey && cleanKey !== settings?.localHubKey)) {
           setLocalServerUrl(normalized);
-          await db.settings.update('default', { localHubUrl: normalized });
+          if (cleanKey) setLocalHubKeyInput(cleanKey);
+          await db.settings.update('default', {
+            localHubUrl: normalized,
+            ...(cleanKey ? { localHubKey: cleanKey } : {}),
+          });
         }
       }
     } catch (err: any) {
@@ -192,13 +219,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showQrScanner, setShowQrScanner] = useState(false);
 
   const handleQrScanSuccess = async (scannedUrl: string) => {
-    const normalized = normalizeLocalServerUrl(scannedUrl);
+    const parsed = parseHubConnectString(scannedUrl);
+    const normalized = parsed.baseUrl;
+    const effectiveKey = parsed.key || normalizeHubKey(localHubKeyInput);
     setLocalServerUrl(normalized);
-    await db.settings.update('default', { localHubUrl: normalized });
+    if (parsed.key) {
+      setLocalHubKeyInput(parsed.key);
+    }
+    await db.settings.update('default', {
+      localHubUrl: normalized,
+      ...(parsed.key ? { localHubKey: parsed.key } : {}),
+    });
     setIsPinging(true);
     setPingResult(null);
     try {
-      const res = await pingLocalServer(normalized);
+      const res = await pingLocalServer(normalized, effectiveKey);
       setPingResult(res);
     } catch (err: any) {
       setPingResult({
@@ -905,6 +940,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder={t.localServerUrlPlaceholder}
                   className="w-full px-3.5 py-2.5 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] font-mono placeholder-silk-500 focus:outline-none focus:border-white/30"
                 />
+
+                <div>
+                  <label className="block text-xs font-medium text-silk-300 mb-1">
+                    {t.localHubKeyLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={localHubKeyInput}
+                    onChange={(e) => handleUpdateLocalHubKey(e.target.value)}
+                    placeholder={t.localHubKeyPlaceholder}
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    className="w-full px-3.5 py-2.5 bg-silk-950 border hairline-border rounded-lg text-xs text-[#ededee] font-mono tracking-wider uppercase placeholder-silk-500 focus:outline-none focus:border-white/30"
+                  />
+                  <p className="text-[11px] text-silk-500 mt-1 leading-snug">{t.localHubKeyHint}</p>
+                </div>
                 <button
                   type="button"
                   onClick={handlePingServer}
@@ -958,7 +1009,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       )}
                       {!pingResult.ok && (
                         <p className="text-xs text-rose-300 leading-snug">
-                          {t.connectionFailedHint.replace('{url}', localServerUrl)}
+                          {pingResult.authRequired
+                            ? t.localHubUnauthorizedHint
+                            : t.connectionFailedHint.replace('{url}', localServerUrl)}
                         </p>
                       )}
                     </div>
@@ -2123,6 +2176,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
 
+            {/* Context Ring Indicator Toggle */}
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-silk-950 border hairline-border">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[#ededee]">{t.contextIndicatorToggle}</div>
+                <div className="text-[11px] text-silk-400 mt-0.5 leading-snug">{t.contextIndicatorDesc}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  db.settings.update('default', {
+                    showContextIndicator: settings?.showContextIndicator === false,
+                  })
+                }
+                className={`relative w-11 h-6 shrink-0 border border-white/25 transition-colors ${
+                  settings?.showContextIndicator !== false ? 'theme-accent-bg' : 'bg-silk-850'
+                }`}
+              >
+                <span
+                  className={`absolute top-1 left-1 w-4 h-4 transition-transform ${
+                    settings?.showContextIndicator !== false
+                      ? 'translate-x-5 bg-[var(--theme-on-accent)]'
+                      : 'translate-x-0 bg-[#ededee]'
+                  }`}
+                />
+              </button>
+            </div>
+
             <div>
               <label className="block text-xs text-silk-400 mb-2 font-medium">{t.fontFamily}</label>
               <div className="grid grid-cols-2 gap-2">
@@ -2436,41 +2516,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Data Backup */}
-        <div className="p-4 rounded-2xl bg-silk-900 border hairline-border space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-medium text-[#ededee]">
-                <HardDrive className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-                <span>{t.backupSectionTitle}</span>
-              </div>
-              <p className="text-xs text-silk-400 mt-1">{t.backupSectionDesc}</p>
-            </div>
-            {backupStatus && (
-              <span className="text-xs font-medium theme-accent-text shrink-0">{backupStatus}</span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleExportBackup}
-              className="flex items-center justify-center gap-2 py-2.5 px-3 bg-silk-850 hover:bg-silk-800 border hairline-border text-[#ededee] rounded-lg text-xs font-medium transition-colors"
-            >
-              <Download className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-              <span>{t.backupExportBtn}</span>
-            </button>
-            <label className="flex items-center justify-center gap-2 py-2.5 px-3 bg-silk-850 hover:bg-silk-800 border hairline-border text-[#ededee] rounded-lg text-xs font-medium transition-colors cursor-pointer">
-              <Upload className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-              <span>{t.backupImportBtn}</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                onChange={handleImportBackup}
-                className="hidden"
-              />
-            </label>
-          </div>
-        </div>
+        {/* Data Backup & Storage Cleanup */}
+        <StorageAndBackupPanel language={language} appVersion={APP_VERSION} />
       </div>
     );
   };

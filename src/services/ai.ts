@@ -1,5 +1,6 @@
 // Modular AI service facade — preserves backwards-compatible imports across views and tests.
 export * from './ai/config.ts';
+export * from './ai/localHub.ts';
 export * from './ai/streaming.ts';
 export * from './ai/textProcessing.ts';
 export * from './ai/roleplay.ts';

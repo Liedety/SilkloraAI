@@ -1675,6 +1675,10 @@ test('updater: compareSemver, isNewerVersion, selectReleaseAsset, and checkForAp
   assert.strictEqual(compareSemver('v2.2.0', '2.1.0'), 1);
   assert.strictEqual(compareSemver('2.1.0', '2.1.0'), 0);
   assert.strictEqual(compareSemver('2.1.0-rc1', '2.1.0'), -1);
+  assert.strictEqual(compareSemver('2.2.0-beta.1', '2.1.1'), 1);
+  assert.strictEqual(compareSemver('2.2.0', '2.2.0-beta.9'), 1);
+  assert.strictEqual(compareSemver('2.2.0-beta.10', '2.2.0-beta.2'), 1);
+  assert.strictEqual(compareSemver('2.2.0-beta.1', '2.2.0-beta.1'), 0);
   assert.strictEqual(isNewerVersion('2.1.0', 'v2.2.0'), true);
   assert.strictEqual(isNewerVersion('2.1.0', '2.1.0'), false);
 

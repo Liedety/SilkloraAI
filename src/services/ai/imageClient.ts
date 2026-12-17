@@ -1,5 +1,6 @@
 import type { ApiKeyConfig, AppSettings } from '../../types';
 import { getComponentBackend, getProviderBaseUrl, localHubRootUrl } from './config.ts';
+import { localHubHeaders, withHubKey } from './localHub.ts';
 
 export interface ImageModelChoice {
   id: string;
@@ -13,13 +14,14 @@ export async function fetchImageModels(options: {
   apiKeyConfig?: ApiKeyConfig;
   isLocal?: boolean;
   localHubUrl?: string;
+  localHubKey?: string;
 }): Promise<ImageModelChoice[]> {
-  const { apiKeyConfig, isLocal, localHubUrl } = options;
+  const { apiKeyConfig, isLocal, localHubUrl, localHubKey } = options;
 
   if (isLocal) {
     try {
       const root = localHubRootUrl(localHubUrl);
-      const res = await fetch(`${root}/v1/images/models`, { headers: { Accept: 'application/json' } });
+      const res = await fetch(`${root}/v1/images/models`, { headers: localHubHeaders(localHubKey) });
       if (res.ok) {
         const data = await res.json();
         const models = Array.isArray(data.models) ? data.models : [];
@@ -135,7 +137,7 @@ export interface ReadyImageModelItem {
   is_active?: boolean;
 }
 
-export async function fetchLocalLoras(localHubUrl?: string): Promise<{
+export async function fetchLocalLoras(localHubUrl?: string, localHubKey?: string): Promise<{
   loras: LocalLoraItem[];
   trainer?: { installed: boolean; gpu_ok: boolean; vram_gb: number; warning?: string };
   active_image_model?: {
@@ -151,18 +153,22 @@ export async function fetchLocalLoras(localHubUrl?: string): Promise<{
   ready_models?: ReadyImageModelItem[];
 }> {
   const root = localHubRootUrl(localHubUrl);
-  const res = await fetch(`${root}/v1/images/loras`, { headers: { Accept: 'application/json' } });
+  const res = await fetch(`${root}/v1/images/loras`, { headers: localHubHeaders(localHubKey) });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
   return res.json();
 }
 
-export async function selectLocalImageModel(localHubUrl: string | undefined, model: string): Promise<void> {
+export async function selectLocalImageModel(
+  localHubUrl: string | undefined,
+  model: string,
+  localHubKey?: string
+): Promise<void> {
   const root = localHubRootUrl(localHubUrl);
   const res = await fetch(`${root}/v1/images/select`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: localHubHeaders(localHubKey, { 'Content-Type': 'application/json' }),
     body: JSON.stringify({ model }),
   });
   if (!res.ok) {
@@ -180,12 +186,13 @@ export async function trainCharacterLoraOnHub(
     base_model?: string;
     caption?: string;
     steps?: number;
-  }
+  },
+  localHubKey?: string
 ): Promise<any> {
   const root = localHubRootUrl(localHubUrl);
   const res = await fetch(`${root}/v1/images/lora/train`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: localHubHeaders(localHubKey, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -195,9 +202,9 @@ export async function trainCharacterLoraOnHub(
   return data.job || data;
 }
 
-export async function fetchLoraTrainStatus(localHubUrl: string): Promise<any> {
+export async function fetchLoraTrainStatus(localHubUrl: string, localHubKey?: string): Promise<any> {
   const root = localHubRootUrl(localHubUrl);
-  const res = await fetch(`${root}/v1/images/lora/status`, { headers: { Accept: 'application/json' } });
+  const res = await fetch(`${root}/v1/images/lora/status`, { headers: localHubHeaders(localHubKey) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -245,10 +252,11 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
 
   if (backend === 'local') {
     const root = localHubRootUrl(settings?.localHubUrl);
+    const hubKey = settings?.localHubKey;
     onProgress?.({ stage: 'switching_memory', progress: 0 });
     const startRes = await fetch(`${root}/v1/images/scene`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: localHubHeaders(hubKey, { 'Content-Type': 'application/json' }),
       signal,
       body: JSON.stringify({
         async: true,
@@ -275,7 +283,10 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
     let lastContactAt = Date.now();
 
     const notifyServerCancel = () => {
-      fetch(`${root}/v1/images/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' }).catch(() => {});
+      fetch(`${root}/v1/images/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: 'POST',
+        headers: localHubHeaders(hubKey),
+      }).catch(() => {});
     };
 
     while (Date.now() < maxWallDeadline) {
@@ -294,6 +305,7 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
       const pollTimer = setTimeout(() => pollCtrl.abort(), 12_000);
       try {
         jobRes = await fetch(`${root}/v1/images/jobs/${encodeURIComponent(jobId)}`, {
+          headers: localHubHeaders(hubKey),
           signal: pollCtrl.signal,
         });
       } catch {
@@ -329,7 +341,7 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
       });
       if (job.status === 'done' && (job.result?.image_base64 || job.result?.image_url)) {
         const rawUrl = String(job.result.image_url || '');
-        const resolvedUrl = rawUrl.startsWith('/') ? `${root}${rawUrl}` : rawUrl;
+        const resolvedUrl = withHubKey(rawUrl.startsWith('/') ? `${root}${rawUrl}` : rawUrl, hubKey);
         const skippedLoras = Array.isArray(job.result.skipped_loras) && job.result.skipped_loras.length > 0
           ? job.result.skipped_loras.map((s: any) => ({
               filename: String(s?.filename || ''),

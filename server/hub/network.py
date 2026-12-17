@@ -1,7 +1,13 @@
 import socket
+import threading
+import time
 from typing import Any, Dict, List
 
 import psutil
+
+_net_lock = threading.Lock()
+_net_cache: Dict[str, Any] = {"at": 0.0, "adapters": None}
+_ADAPTER_CACHE_TTL = 15.0
 
 _VIRTUAL_NAME_HINTS = (
     "virtual", "vbox", "vmware", "wsl", "vethernet", "loopback", "bluetooth", "pseudo",
@@ -37,8 +43,14 @@ def _is_private_lan(ip: str) -> bool:
     return False
 
 
-def local_adapters() -> List[Dict[str, Any]]:
+def local_adapters(fresh: bool = False) -> List[Dict[str, Any]]:
     """List IPv4 adapters, best candidate for phone connection first."""
+    now = time.time()
+    with _net_lock:
+        cached = _net_cache["adapters"]
+        if not fresh and cached is not None and (now - _net_cache["at"]) < _ADAPTER_CACHE_TTL:
+            return [dict(a) for a in cached]
+
     default_ip = _default_route_ip()
     results: List[Dict[str, Any]] = []
     seen = set()
@@ -78,4 +90,8 @@ def local_adapters() -> List[Dict[str, Any]]:
     for idx, item in enumerate(results):
         item["is_primary"] = idx == 0
         del item["score"]
+
+    with _net_lock:
+        _net_cache["at"] = time.time()
+        _net_cache["adapters"] = [dict(a) for a in results]
     return results

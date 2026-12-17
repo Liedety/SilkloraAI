@@ -8,6 +8,7 @@ import platform
 import sys
 import time
 import threading
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, archs, assistant, library, settings, store, updates
+from . import __version__, archs, assistant, auth, library, settings, store, updates
 from .context import fit_messages
 from .coordinator import coordinator
 from .downloads import downloads
@@ -59,6 +60,8 @@ def engine_setup_diagnostics() -> Dict[str, Any]:
     path = DATA_DIR / "setup_state.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"gpu": {}, "attempts": []}
     except Exception:
         return {"gpu": {}, "attempts": []}
     return {
@@ -100,6 +103,34 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="SilkloraAI Local AI Hub", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan)
+
+    allow_remote_dashboard = os.environ.get("SILKLORA_ALLOW_REMOTE_DASHBOARD") == "1"
+
+    @app.middleware("http")
+    async def access_policy(request: Request, call_next):
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        path = request.url.path
+        host = request.client.host if request.client else ""
+        is_loopback = host in LOOPBACK
+        management = path == "/" or path.startswith("/api/") or path.startswith("/static/")
+        if management and not allow_remote_dashboard and not _is_local_client(host):
+            return _error(403, "local_only", "The dashboard is available only on the computer running the server.")
+        if path.startswith("/v1/") and path != "/v1/health" and not is_loopback and auth.auth.is_enabled():
+            supplied = auth.auth.extract_key_from_request(request.headers, request.query_params)
+            if not auth.auth.verify(supplied):
+                return _error(401, "auth_required", "Access key required. Scan the dashboard QR code or enter the server access code.")
+        if (path in ("/health", "/v1/health") or path.startswith("/v1/")) and not is_loopback:
+            clients[host] = time.time()
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            logger.error(f"Unhandled API error on {path}: {exc}\n{traceback.format_exc()}")
+            return _error(500, "internal_error", f"{type(exc).__name__}: {exc}")
+        if path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -108,27 +139,24 @@ def create_app() -> FastAPI:
         expose_headers=EXPOSED_HEADERS,
     )
 
-    allow_remote_dashboard = os.environ.get("SILKLORA_ALLOW_REMOTE_DASHBOARD") == "1"
-
-    @app.middleware("http")
-    async def access_policy(request: Request, call_next):
-        path = request.url.path
-        host = request.client.host if request.client else ""
-        management = path == "/" or path.startswith("/api/") or path.startswith("/static/")
-        if management and not allow_remote_dashboard and not _is_local_client(host):
-            return _error(403, "local_only", "The dashboard is available only on the computer running the server.")
-        if (path in ("/health", "/v1/health") or path.startswith("/v1/")) and host not in LOOPBACK:
-            clients[host] = time.time()
-        response = await call_next(request)
-        if path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-store"
-        return response
-
     # ------------------------------------------------------------------ OpenAI-compatible API
 
     @app.get("/health")
     @app.get("/v1/health")
-    def health():
+    def health(request: Request):
+        host = request.client.host if request.client else ""
+        auth_state = auth.auth.get_state()
+        auth_enabled = bool(auth_state.get("enabled", True))
+        supplied = auth.auth.extract_key_from_request(request.headers, request.query_params)
+        authorized = (host in LOOPBACK) or (not auth_enabled) or auth.auth.verify(supplied)
+        if not authorized:
+            return {
+                "status": "ok",
+                "service": "SilkloraAI Local Hub",
+                "version": __version__,
+                "auth_required": True,
+                "uptime_sec": int(time.time() - started_at),
+            }
         status = engine.status()
         coord = coordinator.status()
         img_eng = image_engine.engine_status()
@@ -136,6 +164,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "service": "SilkloraAI Local Hub",
             "version": __version__,
+            "auth_required": auth_enabled,
             "active_model": status["model"] or "none",
             "model_ready": status["ready"],
             "is_loading": status["is_loading"],
@@ -365,10 +394,21 @@ def create_app() -> FastAPI:
 
     # ------------------------------------------------------------------ Dashboard: status and hardware
 
+    def _safe_status(label: str, fn, fallback):
+        try:
+            return fn()
+        except Exception as exc:
+            logger.error(f"Status probe failed ({label}): {exc}")
+            return fallback
+
     @app.get("/api/status")
     def get_status():
-        adapters = local_adapters()
-        primary = adapters[0]["ip"]
+        adapters = _safe_status(
+            "network",
+            local_adapters,
+            [{"ip": "127.0.0.1", "interface": "localhost", "kind": "loopback", "is_up": True, "is_primary": True}],
+        )
+        primary = adapters[0]["ip"] if adapters else "127.0.0.1"
         mem = psutil.virtual_memory()
         now = time.time()
         recent = sorted((t for t in clients.values() if now - t < CLIENT_ACTIVE_SEC), reverse=True)
@@ -376,19 +416,40 @@ def create_app() -> FastAPI:
         safe_settings = dict(raw_settings)
         if safe_settings.get("assistant_api_key"):
             safe_settings["assistant_api_key"] = assistant.public_config()["api_key_preview"]
-        hw_cached = analyze_hardware(fresh_gpu=False)
+        hw_cached = _safe_status("hardware", lambda: analyze_hardware(fresh_gpu=False), None)
         return {
             "version": __version__,
             "uptime_sec": int(now - started_at),
             "port": port_holder["port"],
-            "engine": engine_info(),
-            "engine_setup": engine_setup_diagnostics(),
-            "model": engine.status(),
-            "coordinator": coordinator.status(),
-            "image_engine": image_engine.engine_status(),
-            "lora_trainer": lora_trainer.status(hw=hw_cached),
-            "download": downloads.status(),
+            "engine": _safe_status(
+                "engine_info",
+                engine_info,
+                {"available": False, "backend": "none", "version": "", "gpu_offload": False, "error": "unavailable"},
+            ),
+            "engine_setup": _safe_status("engine_setup", engine_setup_diagnostics, {"gpu": {}, "attempts": []}),
+            "model": _safe_status(
+                "engine",
+                engine.status,
+                {"ready": False, "model": "", "projector": "", "plan": {}, "is_loading": False, "n_ctx": 0},
+            ),
+            "coordinator": _safe_status("coordinator", coordinator.status, {"mode": "idle"}),
+            "image_engine": _safe_status(
+                "image_engine",
+                image_engine.engine_status,
+                {"preferred_backend": "sdcpp", "sdcpp": {"installed": False}, "is_busy": False},
+            ),
+            "lora_trainer": _safe_status(
+                "lora_trainer",
+                lambda: lora_trainer.status(hw=hw_cached),
+                {"installed": False, "gpu_ok": False, "job": {"status": "idle"}},
+            ),
+            "download": _safe_status("downloads", downloads.status, None),
             "network": {"adapters": adapters, "primary_ip": primary},
+            "auth": _safe_status(
+                "auth",
+                lambda: {**auth.auth.get_state(), "connect_url": auth.auth.build_connect_url(primary, port_holder["port"])},
+                {"key": "", "enabled": False, "connect_url": f"http://{primary}:{port_holder['port']}/v1"},
+            ),
             "phone": {"connected": bool(recent), "seconds_ago": int(now - recent[0]) if recent else None},
             "ram": {"total": mem.total, "used": mem.total - mem.available},
             "settings": safe_settings,
@@ -1026,10 +1087,40 @@ def create_app() -> FastAPI:
             clean["image_width"] = max(256, min(2048, int(data["image_width"])))
         if "image_height" in data:
             clean["image_height"] = max(256, min(2048, int(data["image_height"])))
+        if "allow_integrated_gpu" in data:
+            clean["allow_integrated_gpu"] = bool(data["allow_integrated_gpu"])
+        if "lan_auth_enabled" in data:
+            auth.auth.set_enabled(bool(data["lan_auth_enabled"]))
         updated = dict(settings.update(clean))
         if updated.get("assistant_api_key"):
             updated["assistant_api_key"] = assistant.public_config()["api_key_preview"]
         return updated
+
+    @app.get("/api/auth")
+    def get_auth_state():
+        adapters = local_adapters()
+        primary = adapters[0]["ip"] if adapters else "127.0.0.1"
+        st = auth.auth.get_state()
+        st["connect_url"] = auth.auth.build_connect_url(primary, port_holder["port"])
+        return st
+
+    @app.post("/api/auth/reset")
+    def reset_auth_key():
+        adapters = local_adapters()
+        primary = adapters[0]["ip"] if adapters else "127.0.0.1"
+        st = auth.auth.reset_key()
+        st["connect_url"] = auth.auth.build_connect_url(primary, port_holder["port"])
+        logger.warning("LAN access key reset from dashboard; previous keys invalidated")
+        return st
+
+    @app.post("/api/auth/enabled")
+    async def set_auth_enabled(req: Request):
+        data = await req.json()
+        adapters = local_adapters()
+        primary = adapters[0]["ip"] if adapters else "127.0.0.1"
+        st = auth.auth.set_enabled(bool(data.get("enabled")))
+        st["connect_url"] = auth.auth.build_connect_url(primary, port_holder["port"])
+        return st
 
     @app.get("/api/logs")
     def get_logs():
@@ -1043,6 +1134,26 @@ def create_app() -> FastAPI:
     @app.get("/api/updates/check")
     async def check_updates(force: bool = False):
         return await asyncio.to_thread(updates.check_github_release, __version__, force)
+
+    @app.post("/api/engine/repair")
+    def repair_engine():
+        state_path = DATA_DIR / "setup_state.json"
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        for key in ("gpu_engine_attempt", "engine_verified", "lora_trainer_failed", "llama_server"):
+            data.pop(key, None)
+        try:
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        logger.warning("Engine repair requested from dashboard; restarting launcher...")
+        threading.Timer(0.4, lambda: os._exit(42)).start()
+        return {"ok": True, "restarting": True}
 
     @app.get("/api/logs/download")
     def download_report():

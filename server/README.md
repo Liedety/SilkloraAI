@@ -13,7 +13,7 @@ On the first run it:
 
 1. Finds Python 3.10 to 3.13. If none is found, it downloads Python 3.12 with the small `uv` tool into `python_runtime\` (about 30 MB, one time). Linux and macOS do the same without the `uv` tool being installed by hand.
 2. Creates a private environment in `venv\` and installs all packages (including `Pillow`) into it.
-3. Installs the text/vision inference engine (`llama.cpp`) for your graphics card, the persistent scene image engine (`stable-diffusion.cpp` `sd-server` and `sd-cli` into `bin\sdcpp\`), and on GPUs with 6 GB+ VRAM a dedicated `venv_trainer\` environment with CUDA PyTorch for local LoRA training.
+3. Installs the primary inference engine (`llama-server` binaries from `ggml-org/llama.cpp`, with `llama-cpp-python` as fallback), supporting NVIDIA CUDA, AMD Radeon / Intel Arc GPUs via Vulkan, and CPU, plus the persistent scene image engine (`stable-diffusion.cpp` `sd-server` and `sd-cli` into `bin\sdcpp\`), and on NVIDIA CUDA GPUs with 6 GB+ VRAM a dedicated `venv_trainer\` environment for local LoRA training.
 4. Opens the network port (8080 and up) for the phone in the Windows firewall (one administrator prompt).
 5. Starts the server and opens the dashboard at `http://localhost:8080`.
 
@@ -27,7 +27,9 @@ Options:
 
 The launcher needs internet access once for the setup (Python, packages, engine). Later starts work without it.
 
-If the computer has an NVIDIA graphics card but the engine runs on the processor, the server tries the GPU builds on its next start by itself. The first option is the official CUDA build of llama.cpp, about 500 MB to download once; it is the most reliable one. The System tab shows every option that was tried and why it did not work. A failed try is remembered for this card and driver, so it is not repeated on every start. A driver update or `--repair` starts the search again.
+If your PC has an AMD or Intel discrete GPU, `llama-server` uses **Vulkan** automatically. Integrated GPUs default to CPU to protect shared system memory; you can opt in via the **Allow integrated GPU (experimental)** switch on the System tab.
+
+If the computer has an NVIDIA graphics card but the engine runs on the processor, the server tries the GPU builds on its next start by itself. The System tab shows the active inference backend (`llama-server` or `llama-cpp-python`), detected devices, and diagnostic logs. A driver update or `--repair` starts the probe again.
 
 ## Vision models (photos in chat)
 
@@ -41,6 +43,14 @@ An image-capable model needs two files: the model and its projector (`mmproj`). 
 - **System**: 3 plain-language controls up front (auto-load last model, scene image speed/quality, external image engine URL) plus collapsible expert parameters and diagnostic logs.
 
 Connecting the phone: put the phone on the same Wi-Fi, open the app, Settings, Local AI, Scan QR.
+
+## LAN access protection (401 troubleshooting)
+
+LAN protection is **enabled by default** (`data/auth.json`). While the local dashboard (`/` and `/api/*`) and loopback (`127.0.0.1`) requests never require a key, phone requests to `/v1/*` on your local Wi-Fi network must present the 12-character access key (`XXXX-XXXX-XXXX`).
+
+- Scanning the dashboard QR code fills both the server URL and access key automatically (`http://IP:PORT/v1?key=...`).
+- You can also enter or paste the 12-character key manually in the app under Settings -> Connection -> Access Key, or copy/reset/toggle protection from the Phone Connection card on the Home tab.
+- Resetting the key invalidates all previously issued keys; re-scan the new QR code on your phone if you see an HTTP 401 error.
 
 ## Models are chosen by your hardware
 
