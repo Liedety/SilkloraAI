@@ -44,6 +44,12 @@ if not exist "%VENV_PY%" goto :fail_venv
 echo.
 "%VENV_PY%" "%~dp0bootstrap.py" %*
 set "RESULT=!errorlevel!"
+if "!RESULT!"=="42" (
+    echo.
+    echo Repairing / reinstalling SilkloraAI Local AI Hub engine...
+    "%VENV_PY%" "%~dp0bootstrap.py" --repair
+    set "RESULT=!errorlevel!"
+)
 if /i "%~1"=="install" goto :finish_install
 if !RESULT! neq 0 goto :fail_run
 exit /b 0

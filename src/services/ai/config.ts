@@ -1,4 +1,5 @@
 import type { AiBackend, AiComponent, ApiKeyConfig, AppSettings } from '../../types';
+import { localHubHeaders, normalizeHubKey, parseHubConnectString } from './localHub.ts';
 
 export const INFER_EMOTION_FROM_TEXT = false;
 
@@ -16,29 +17,20 @@ export const AI_COMPONENTS: AiComponent[] = [
 
 
 export function normalizeLocalServerUrl(rawUrl: string): string {
-  let url = (rawUrl || '').trim();
-  if (!url) return 'http://192.168.1.55:8080/v1';
-
-  if (!/^https?:\/\//i.test(url)) {
-    url = `http://${url}`;
-  }
-
-  url = url.replace(/\/+$/, '');
-
-  if (!/\/v1$/i.test(url)) {
-    url = `${url}/v1`;
-  }
-
-  return url;
+  return parseHubConnectString(rawUrl).baseUrl;
 }
 
-export async function pingLocalServer(rawUrl: string): Promise<{
+export async function pingLocalServer(rawUrl: string, localHubKey?: string): Promise<{
   ok: boolean;
   pingMs: number;
   activeModel?: string;
+  authRequired?: boolean;
   error?: string;
 }> {
-  const normalized = normalizeLocalServerUrl(rawUrl);
+  const parsed = parseHubConnectString(rawUrl);
+  const normalized = parsed.baseUrl;
+  const effectiveKey = normalizeHubKey(localHubKey) || parsed.key || '';
+  const headers = localHubHeaders(effectiveKey);
   const start = performance.now();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 6000);
@@ -47,12 +39,21 @@ export async function pingLocalServer(rawUrl: string): Promise<{
     const modelsUrl = `${normalized}/models`;
     const res = await fetch(modelsUrl, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers,
       signal: controller.signal,
     });
 
     clearTimeout(timeoutId);
     const pingMs = Math.max(1, Math.round(performance.now() - start));
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        pingMs,
+        authRequired: true,
+        error: `HTTP ${res.status}`,
+      };
+    }
 
     if (res.ok) {
       let activeModel: string | undefined;
@@ -77,6 +78,7 @@ export async function pingLocalServer(rawUrl: string): Promise<{
     const rootUrl = normalized.replace(/\/v1\/?$/, '');
     const healthRes = await fetch(`${rootUrl}/health`, {
       method: 'GET',
+      headers,
       signal: controller.signal,
     }).catch(() => null);
 
@@ -110,19 +112,32 @@ export interface LocalContextInfo {
   modelLoaded: boolean;
 }
 
-const localContextCache: { url: string; at: number; info: LocalContextInfo | null } = { url: '', at: 0, info: null };
+const localContextCache: { url: string; key: string; at: number; info: LocalContextInfo | null } = {
+  url: '',
+  key: '',
+  at: 0,
+  info: null,
+};
 
 /** Reads the loaded context size from the local hub so the chat can budget its prompt. */
-export async function fetchLocalContextInfo(baseUrl: string, maxAgeMs = 15000): Promise<LocalContextInfo | null> {
+export async function fetchLocalContextInfo(
+  baseUrl: string,
+  maxAgeMs = 15000,
+  localHubKey?: string
+): Promise<LocalContextInfo | null> {
   const url = normalizeLocalServerUrl(baseUrl);
-  if (localContextCache.url === url && Date.now() - localContextCache.at < maxAgeMs) {
+  const key = normalizeHubKey(localHubKey);
+  if (localContextCache.url === url && localContextCache.key === key && Date.now() - localContextCache.at < maxAgeMs) {
     return localContextCache.info;
   }
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000);
   let info: LocalContextInfo | null = null;
   try {
-    const res = await fetch(`${url}/models`, { headers: { Accept: 'application/json' }, signal: controller.signal });
+    const res = await fetch(`${url}/models`, {
+      headers: localHubHeaders(key),
+      signal: controller.signal,
+    });
     if (res.ok) {
       const data = await res.json();
       const entry = Array.isArray(data?.data) ? data.data[0] : null;
@@ -140,6 +155,7 @@ export async function fetchLocalContextInfo(baseUrl: string, maxAgeMs = 15000): 
     clearTimeout(timeoutId);
   }
   localContextCache.url = url;
+  localContextCache.key = key;
   localContextCache.at = Date.now();
   localContextCache.info = info;
   return info;
@@ -183,7 +199,7 @@ export function getComponentAiConfig(
         provider: 'custom',
         name: 'Local AI Hub (PC)',
         baseUrl,
-        key: 'local-key',
+        key: normalizeHubKey(settings?.localHubKey) || 'local-key',
         isActive: true,
       },
       textModel: 'local-model',

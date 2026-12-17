@@ -225,19 +225,20 @@ class LoraTrainer:
             if cached is None or (now - checked_at) > 120.0:
                 self._trigger_deps_probe(py_exe)
 
-        can_train_vram = bool(gpu.get("has_gpu") and vram_gb >= 6.0)
+        can_train_vram = bool(gpu.get("has_gpu") and gpu.get("kind") == "cuda" and vram_gb >= 6.0)
 
         with self._lock:
             job_snapshot = dict(self._job)
             if job_snapshot.get("status") in ("preparing", "training") and job_snapshot.get("started_at"):
                 job_snapshot["elapsed_sec"] = max(0, int(time.time()) - int(job_snapshot["started_at"]))
+            warning_msg = "" if can_train_vram else "Local LoRA training requires an NVIDIA CUDA GPU with >= 6 GB VRAM. Reference Photos mode is recommended on AMD/Intel or lower VRAM."
             return {
                 "installed": deps_ready,
                 "trainer_python": str(py_exe),
                 "gpu_ok": can_train_vram,
                 "vram_gb": vram_gb,
                 "gpu_kind": gpu.get("kind", "none"),
-                "warning": "" if can_train_vram else "Local LoRA training requires NVIDIA/GPU with >= 6 GB VRAM. Reference Photos mode is recommended on lower VRAM.",
+                "warning": warning_msg,
                 "install": dict(self._install_state),
                 "job": job_snapshot,
             }

@@ -3,6 +3,7 @@
  * LoRA training samples, and stored scene assets stay compact and universally supported
  * across sd-server / sd-cli, ComfyUI, Automatic1111, OpenRouter, and Gemini APIs.
  */
+import { localHubHeaders } from '../services/ai/localHub.ts';
 
 /**
  * Returns true ONLY for real raster data URLs (PNG, JPEG, WebP, BMP) and strictly rejects
@@ -52,7 +53,7 @@ export async function compressDataUrlToJpeg(
   }
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -69,14 +70,15 @@ function bytesToBase64(bytes: Uint8Array): string {
 export async function normalizeSceneOutputImage(
   src: string,
   maxDim = 1280,
-  quality = 0.9
+  quality = 0.9,
+  localHubKey?: string
 ): Promise<string> {
   if (!src || typeof src !== 'string') return '';
   const trimmed = src.trim();
   if (!trimmed) return '';
 
   if (isRasterImageDataUrl(trimmed)) {
-    const compressed = await compressDataUrlToJpeg(trimmed, maxDim, quality).catch(() => trimmed);
+    const compressed = await compressDataUrlToWebpOrJpeg(trimmed, maxDim, quality).catch(() => trimmed);
     return compressed || trimmed;
   }
 
@@ -84,14 +86,17 @@ export async function normalizeSceneOutputImage(
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 10_000) : null;
     try {
-      const res = await fetch(trimmed, ctrl ? { signal: ctrl.signal } : undefined);
+      const fetchInit: RequestInit = {};
+      if (ctrl) fetchInit.signal = ctrl.signal;
+      if (localHubKey) fetchInit.headers = localHubHeaders(localHubKey);
+      const res = await fetch(trimmed, fetchInit);
       if (res.ok) {
         const blob = await res.blob();
         const rawMime = (blob.type || res.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
         if (rawMime.startsWith('image/') && !rawMime.includes('svg') && blob.size >= 4) {
           if (typeof Image !== 'undefined' && typeof document !== 'undefined' && typeof URL?.createObjectURL === 'function') {
-            const jpeg = await fileToCompressedJpeg(blob, maxDim, quality).catch(() => '');
-            if (jpeg) return jpeg;
+            const webpOrJpeg = await fileToCompressedWebpOrJpeg(blob, maxDim, quality).catch(() => '');
+            if (webpOrJpeg) return webpOrJpeg;
           }
           const bytes = new Uint8Array(await blob.arrayBuffer());
           const b64 = bytesToBase64(bytes);
@@ -112,7 +117,7 @@ export async function normalizeSceneOutputImage(
   return trimmed;
 }
 
-function loadAndCompressImage(src: string, maxDim: number, quality: number): Promise<string> {
+function loadAndCompressImage(src: string, maxDim: number, quality: number, preferWebp = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -132,11 +137,46 @@ function loadAndCompressImage(src: string, maxDim: number, quality: number): Pro
       ctx.fillStyle = '#121216';
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/jpeg', quality));
+      const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+      if (preferWebp) {
+        try {
+          const webpUrl = canvas.toDataURL('image/webp', quality);
+          if (webpUrl.startsWith('data:image/webp;') && webpUrl.length < jpegUrl.length) {
+            resolve(webpUrl);
+            return;
+          }
+        } catch {
+          // ignore webp fallback failure
+        }
+      }
+      resolve(jpegUrl);
     };
     img.onerror = () => reject(new Error('Failed to decode image'));
     img.src = src;
   });
+}
+
+export async function compressDataUrlToWebpOrJpeg(
+  dataUrl: string,
+  maxDim = 1280,
+  quality = 0.9
+): Promise<string> {
+  if (!isRasterImageDataUrl(dataUrl)) return '';
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return dataUrl;
+  return loadAndCompressImage(dataUrl, maxDim, quality, true);
+}
+
+export async function fileToCompressedWebpOrJpeg(
+  file: Blob,
+  maxDim = 1280,
+  quality = 0.9
+): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    return await loadAndCompressImage(objectUrl, maxDim, quality, true);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 export function dimensionsForAspect(aspect?: 'portrait' | 'landscape' | 'square'): {

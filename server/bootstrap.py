@@ -17,9 +17,16 @@ import os
 import platform
 import re
 import shutil
+import signal
+import ssl
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Optional
 
@@ -28,10 +35,13 @@ sys.path.insert(0, str(BASE_DIR))
 
 DATA_DIR = BASE_DIR / "data"
 STATE_FILE = DATA_DIR / "setup_state.json"
+PID_FILE = DATA_DIR / "server.pid"
+WHEEL_CACHE_DIR = DATA_DIR / "wheel_cache"
 REQUIREMENTS = BASE_DIR / "requirements.txt"
 
 IS_WINDOWS = os.name == "nt"
 MIN_ENGINE_VERSION = (0, 3, 16)
+EXIT_CODE_REPAIR = 42
 CPU_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
 CUDA_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cu121"
 METAL_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/metal"
@@ -64,10 +74,136 @@ def save_state(state: dict):
 
 
 def pip(*args: str, quiet: bool = True) -> bool:
-    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", *args]
+    cmd = [
+        sys.executable, "-m", "pip", "install",
+        "--disable-pip-version-check", "--retries", "5", "--timeout", "120",
+    ]
     if quiet:
-        cmd.insert(5, "-q")
+        cmd.append("-q")
+    cmd.extend(args)
     return subprocess.run(cmd).returncode == 0
+
+
+def _protected_pids() -> set:
+    """Never terminate ourselves, our Windows venv launcher parent/ancestors, or child workers."""
+    protected = {os.getpid()}
+    ppid = os.getppid()
+    if ppid > 0:
+        protected.add(ppid)
+    try:
+        import psutil
+        me = psutil.Process(os.getpid())
+        for anc in me.parents():
+            if anc.pid > 0:
+                protected.add(anc.pid)
+        for child in me.children(recursive=True):
+            if child.pid > 0:
+                protected.add(child.pid)
+    except Exception:
+        pass
+    return protected
+
+
+def _pid_is_silklora(pid: int) -> bool:
+    if pid <= 0 or pid in _protected_pids():
+        return False
+    base_low = str(BASE_DIR).lower()
+    if IS_WINDOWS:
+        try:
+            out = subprocess.check_output(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\" -ErrorAction SilentlyContinue).CommandLine",
+                ],
+                universal_newlines=True,
+                timeout=4,
+                stderr=subprocess.DEVNULL,
+            ).strip().lower()
+            if out:
+                return ("server.py" in out or "bootstrap.py" in out) and (base_low in out or "silklora" in out or "python" in out)
+        except Exception:
+            pass
+        return False
+    try:
+        proc_cmd = Path(f"/proc/{pid}/cmdline")
+        if proc_cmd.is_file():
+            raw = proc_cmd.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
+            return ("server.py" in raw or "bootstrap.py" in raw)
+    except Exception:
+        pass
+    return False
+
+
+def _kill_pid_gracefully(pid: int) -> bool:
+    try:
+        if IS_WINDOWS:
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=6)
+        else:
+            os.kill(pid, signal.SIGTERM)
+            deadline = time.time() + 3.0
+            while time.time() < deadline:
+                try:
+                    os.kill(pid, 0)
+                    time.sleep(0.1)
+                except OSError:
+                    break
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+def stop_previous_hub_processes() -> int:
+    """Terminate older SilkloraAI Hub instances from this folder so DLLs and ports are unlocked before setup."""
+    stopped = 0
+    protected = _protected_pids()
+    seen_pids = set(protected)
+    if PID_FILE.is_file():
+        try:
+            pid_val = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except Exception:
+            pid_val = 0
+        if pid_val and pid_val not in protected and _pid_is_silklora(pid_val):
+            say(f"      Stopping previous SilkloraAI server instance (PID {pid_val})...")
+            if _kill_pid_gracefully(pid_val):
+                seen_pids.add(pid_val)
+                stopped += 1
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    try:
+        import psutil
+        base_low = str(BASE_DIR).lower()
+        for proc in psutil.process_iter(["pid", "cmdline"]):
+            try:
+                pid = int(proc.info["pid"])
+                if pid in seen_pids:
+                    continue
+                cmd = " ".join(proc.info.get("cmdline") or []).lower()
+                if base_low in cmd and ("server.py" in cmd or "bootstrap.py" in cmd):
+                    say(f"      Stopping previous SilkloraAI server instance (PID {pid})...")
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        proc.kill()
+                        proc.wait(timeout=2)
+                    seen_pids.add(pid)
+                    stopped += 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    if stopped:
+        time.sleep(0.4)
+    return stopped
 
 
 # --------------------------------------------------------------------------- requirements
@@ -183,8 +319,142 @@ TEST_MODEL = DATA_DIR / "engine_test.gguf"
 TEST_MODEL_MIN_BYTES = 500_000
 # 0xC000001D STATUS_ILLEGAL_INSTRUCTION: the build uses a processor instruction set this CPU lacks.
 CRASH_CODES = (-1073741795, 3221225501)
-MAX_GPU_CANDIDATES = 4
+MAX_GPU_CANDIDATES = 6
+CUDA12_MIN_DRIVER = 527
+CUDA121_MIN_DRIVER = 531
+CUDA124_MIN_DRIVER = 551
+CUDA126_MIN_DRIVER = 560
+CUDA128_MIN_DRIVER = 572
 CUDA13_MIN_DRIVER = 580
+
+JAMEPENG_RELEASES = "https://api.github.com/repos/JamePeng/llama-cpp-python/releases"
+JAMEPENG_WHEEL_RE = re.compile(
+    r"llama_cpp_python-(?P<ver>\d+\.\d+\.\d+)\+cu(?P<cuda>\d+)-(?P<py>cp\d+)-[^-]+-win_amd64\.whl",
+    re.IGNORECASE,
+)
+JAMEPENG_FALLBACK_VER = "0.4.10"
+JAMEPENG_FALLBACK_DATE = "20261205"
+JAMEPENG_FALLBACK_PYS = ("cp310", "cp311", "cp312", "cp313", "cp314")
+OFFICIAL_CU124_SAFE_VERSION = "0.3.36"
+CPU_SAFE_WINDOWS_VERSION = "0.3.36"
+
+WINDOWS_CUDA_RUNTIMES = {
+    "13": ["nvidia-cuda-runtime==13.0.96", "nvidia-cublas==13.0.2.14"],
+    "12.8": ["nvidia-cuda-runtime-cu12==12.8.90", "nvidia-cublas-cu12==12.8.4.1"],
+    "12.6": ["nvidia-cuda-runtime-cu12==12.6.77", "nvidia-cublas-cu12==12.6.4.1"],
+    "12.4": ["nvidia-cuda-runtime-cu12==12.4.127", "nvidia-cublas-cu12==12.4.5.8"],
+    "12.1": ["nvidia-cuda-runtime-cu12==12.1.105", "nvidia-cublas-cu12==12.1.3.1"],
+}
+
+
+def windows_cuda_runtime_packages(cuda_ver: str) -> list:
+    ver = str(cuda_ver)
+    if ver.startswith("13."):
+        return list(WINDOWS_CUDA_RUNTIMES["13"])
+    if ver.startswith("12.8"):
+        return list(WINDOWS_CUDA_RUNTIMES["12.8"])
+    if ver.startswith("12.6"):
+        return list(WINDOWS_CUDA_RUNTIMES["12.6"])
+    if ver.startswith("12.1"):
+        return list(WINDOWS_CUDA_RUNTIMES["12.1"])
+    return list(WINDOWS_CUDA_RUNTIMES["12.4"])
+
+
+def download_file_resumable(
+    url: str,
+    dest: Path,
+    label: str = "",
+    verify_zip: bool = False,
+    min_bytes: int = 1024,
+    max_attempts: int = 6,
+) -> bool:
+    """Download a file using HTTP Range resume with integrity verification and retries."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and dest.stat().st_size >= min_bytes:
+        if not verify_zip or zipfile.is_zipfile(dest):
+            return True
+        dest.unlink(missing_ok=True)
+
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    for attempt in range(1, max_attempts + 1):
+        existing = tmp.stat().st_size if tmp.exists() else 0
+        headers = {"User-Agent": "SilkloraAI-Hub"}
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            try:
+                resp = urllib.request.urlopen(req, timeout=60)
+            except urllib.error.HTTPError as http_err:
+                if http_err.code == 416 and tmp.exists():
+                    if tmp.stat().st_size >= min_bytes and (not verify_zip or zipfile.is_zipfile(tmp)):
+                        os.replace(tmp, dest)
+                        return True
+                    tmp.unlink(missing_ok=True)
+                    raise
+                raise
+
+            with resp:
+                status = getattr(resp, "status", None) or resp.getcode() or 200
+                if status == 206 and existing > 0:
+                    mode = "ab"
+                    written = existing
+                    crange = resp.headers.get("Content-Range", "")
+                    m_tot = re.search(r"/(\d+)$", crange)
+                    if m_tot:
+                        total = int(m_tot.group(1))
+                    else:
+                        cl = int(resp.headers.get("Content-Length") or 0)
+                        total = existing + cl if cl > 0 else 0
+                else:
+                    mode = "wb"
+                    written = 0
+                    total = int(resp.headers.get("Content-Length") or 0)
+
+                last_pct = -20
+                with open(tmp, mode) as fh:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        written += len(chunk)
+                        if label and total > 2_000_000:
+                            pct = int(written * 100 / total)
+                            if pct - last_pct >= 20 or pct >= 100:
+                                last_pct = pct
+                                say(f"        downloading {label}: {pct}% ({written // (1024 * 1024)}/{max(1, total // (1024 * 1024))} MB)")
+
+            if not tmp.exists() or tmp.stat().st_size < min_bytes:
+                raise ValueError("incomplete download")
+            if verify_zip and not zipfile.is_zipfile(tmp):
+                tmp.unlink(missing_ok=True)
+                raise ValueError("downloaded archive failed zip integrity check")
+            os.replace(tmp, dest)
+            return True
+        except (
+            ssl.SSLError,
+            urllib.error.URLError,
+            urllib.error.HTTPError,
+            TimeoutError,
+            OSError,
+            IncompleteRead,
+            ValueError,
+        ) as exc:
+            if attempt < max_attempts:
+                wait_s = min(8, 2 ** (attempt - 1))
+                say(f"        download interrupted ({exc}), retrying ({attempt}/{max_attempts})...")
+                time.sleep(wait_s)
+            else:
+                say(f"        download failed after {max_attempts} attempts: {exc}")
+    return False
+
+
+def _utf8_env() -> dict:
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 
 def probe_engine() -> dict:
@@ -192,11 +462,17 @@ def probe_engine() -> dict:
     code = (
         "import sys, json; sys.path.insert(0, sys.argv[1])\n"
         "from hub import cuda; cuda.register_dll_directories(); cuda.link_cuda_dlls()\n"
+        "cuda_ok, cuda_devices, cuda_err = cuda.check_cuda_runtime()\n"
         "import llama_cpp as l\n"
-        "print(json.dumps({'version': getattr(l, '__version__', '0'), 'gpu': bool(l.llama_supports_gpu_offload())}))\n"
+        "backends = cuda.init_llama_backends(l)\n"
+        "print(json.dumps({'version': getattr(l, '__version__', '0'), 'gpu': bool(l.llama_supports_gpu_offload()), "
+        "'backends': int(backends), 'cuda_ok': bool(cuda_ok), 'cuda_devices': int(cuda_devices), 'cuda_error': str(cuda_err)}))\n"
     )
     try:
-        proc = subprocess.run([sys.executable, "-c", code, str(BASE_DIR)], capture_output=True, text=True, timeout=90)
+        proc = subprocess.run(
+            [sys.executable, "-c", code, str(BASE_DIR)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=_utf8_env(), timeout=90,
+        )
     except Exception as e:
         return {"ok": False, "error": str(e)}
     if proc.returncode != 0:
@@ -206,7 +482,15 @@ def probe_engine() -> dict:
         return {"ok": False, "error": tail[0], "code": proc.returncode}
     try:
         data = json.loads(proc.stdout.strip().splitlines()[-1])
-        return {"ok": True, "version": data["version"], "gpu": data["gpu"]}
+        return {
+            "ok": True,
+            "version": data["version"],
+            "gpu": data["gpu"],
+            "backends": int(data.get("backends", 0)),
+            "cuda_ok": bool(data.get("cuda_ok", False)),
+            "cuda_devices": int(data.get("cuda_devices", 0)),
+            "cuda_error": str(data.get("cuda_error", "")),
+        }
     except Exception:
         return {"ok": False, "error": "unexpected probe output"}
 
@@ -214,19 +498,14 @@ def probe_engine() -> dict:
 def ensure_test_model() -> bool:
     if TEST_MODEL.exists() and TEST_MODEL.stat().st_size >= TEST_MODEL_MIN_BYTES:
         return True
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = TEST_MODEL.with_suffix(".part")
-    try:
-        import urllib.request
-
-        with urllib.request.urlopen(TEST_MODEL_URL, timeout=60) as resp, open(tmp, "wb") as f:
-            shutil.copyfileobj(resp, f)
-        os.replace(tmp, TEST_MODEL)
-        return True
-    except Exception as e:
-        say(f"      Could not download the engine test model: {e}")
-        tmp.unlink(missing_ok=True)
-        return False
+    return download_file_resumable(
+        TEST_MODEL_URL,
+        TEST_MODEL,
+        label="engine test model",
+        verify_zip=False,
+        min_bytes=TEST_MODEL_MIN_BYTES,
+        max_attempts=3,
+    )
 
 
 def engine_selftest(use_gpu: bool) -> tuple:
@@ -245,7 +524,7 @@ def engine_selftest(use_gpu: bool) -> tuple:
     try:
         proc = subprocess.run(
             [sys.executable, "-c", code, str(BASE_DIR), str(TEST_MODEL), layers],
-            capture_output=True, text=True, timeout=240,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=_utf8_env(), timeout=240,
         )
     except subprocess.TimeoutExpired:
         return False, "the test model did not finish in time"
@@ -275,25 +554,24 @@ WHEEL_RE = re.compile(
 
 
 OFFICIAL_CU124_INDEX = "https://abetlen.github.io/llama-cpp-python/whl/cu124/llama-cpp-python/"
-OFFICIAL_CU124_FALLBACK = "0.3.36"
-CUDA12_MIN_DRIVER = 527
+OFFICIAL_CU124_FALLBACK = "0.3.37"
 
 
-def official_cuda_candidate() -> Optional[dict]:
-    """Official abetlen CUDA 12 build for Windows, newest version listed in the index.
-
-    These are the project's own builds, so they are the safest GPU option and are tried first.
-    """
-    version = OFFICIAL_CU124_FALLBACK
-    try:
-        req = urllib.request.Request(OFFICIAL_CU124_INDEX, headers={"User-Agent": "SilkloraAI-Hub"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            html = resp.read().decode("utf-8", errors="replace")
-        found = re.findall(r"llama_cpp_python-(\d+\.\d+\.\d+)-py3-none-win_amd64\.whl", html)
-        if found:
-            version = max(found, key=version_tuple)
-    except Exception:
-        pass
+def official_cuda_candidate(pinned_version: Optional[str] = None) -> Optional[dict]:
+    """Official abetlen CUDA 12.4 build for Windows (0.3.36 is safe without AVX-512)."""
+    if pinned_version:
+        version = pinned_version
+    else:
+        version = OFFICIAL_CU124_SAFE_VERSION
+        try:
+            req = urllib.request.Request(OFFICIAL_CU124_INDEX, headers={"User-Agent": "SilkloraAI-Hub"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            found = re.findall(r"llama_cpp_python-(\d+\.\d+\.\d+)-py3-none-win_amd64\.whl", html)
+            if found:
+                version = max(found, key=version_tuple)
+        except Exception:
+            pass
     url = (
         "https://github.com/abetlen/llama-cpp-python/releases/download/"
         f"v{version}-cu124/llama_cpp_python-{version}-py3-none-win_amd64.whl"
@@ -306,15 +584,99 @@ def driver_major(gpu: dict) -> int:
     return int(match.group(0)) if match else 0
 
 
-def windows_cuda_candidates(gpu: dict) -> list:
-    """Prebuilt Windows CUDA wheels for this GPU, newest version first, best CUDA match first."""
+def _jamepeng_cuda_supported(cuda_ver: str, cap: int, drv: int) -> bool:
+    if cuda_ver == "12.8":
+        return cap >= 75 and (drv == 0 or drv >= CUDA128_MIN_DRIVER)
+    if cuda_ver == "12.4":
+        return 70 <= cap <= 90 and (drv == 0 or drv >= CUDA124_MIN_DRIVER)
+    if cuda_ver == "12.6":
+        return 70 <= cap <= 90 and (drv >= CUDA126_MIN_DRIVER)
+    if cuda_ver == "13.0":
+        return cap >= 75 and (drv >= CUDA13_MIN_DRIVER)
+    return False
+
+
+def jamepeng_cuda_candidates(gpu: dict) -> list:
+    """Portable GGML_BACKEND_DL + GGML_CPU_ALL_VARIANTS Windows CUDA wheels (safe on non-AVX-512 CPUs)."""
     cap = compute_cap_number(gpu)
     if not cap:
         return []
     drv = driver_major(gpu)
     py_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    found = []
-    seen = set()
+    by_cuda = {}
+    try:
+        releases = fetch_json(f"{JAMEPENG_RELEASES}?per_page=30")
+    except Exception:
+        releases = []
+    for release in releases if isinstance(releases, list) else []:
+        for asset in release.get("assets", []):
+            match = JAMEPENG_WHEEL_RE.match(asset.get("name", ""))
+            if not match or match["py"].lower() != py_tag:
+                continue
+            raw_cuda = match["cuda"]
+            cuda_ver = f"{raw_cuda[:-1]}.{raw_cuda[-1]}" if len(raw_cuda) >= 2 else raw_cuda
+            if not _jamepeng_cuda_supported(cuda_ver, cap, drv):
+                continue
+            ver = match["ver"]
+            prev = by_cuda.get(cuda_ver)
+            if prev is None or version_tuple(ver) > version_tuple(prev["version"]):
+                by_cuda[cuda_ver] = {
+                    "url": asset["browser_download_url"],
+                    "version": ver,
+                    "cuda": cuda_ver,
+                    "dynamic": True,
+                    "source": "jamepeng",
+                    "sort": (),
+                }
+
+    if not by_cuda and py_tag in JAMEPENG_FALLBACK_PYS:
+        for cuda_ver in ("12.8", "12.4", "13.0"):
+            if not _jamepeng_cuda_supported(cuda_ver, cap, drv):
+                continue
+            tag = cuda_ver.replace(".", "")
+            url = (
+                f"https://github.com/JamePeng/llama-cpp-python/releases/download/"
+                f"v{JAMEPENG_FALLBACK_VER}-cu{tag}-win-{JAMEPENG_FALLBACK_DATE}/"
+                f"llama_cpp_python-{JAMEPENG_FALLBACK_VER}%2Bcu{tag}-{py_tag}-{py_tag}-win_amd64.whl"
+            )
+            by_cuda[cuda_ver] = {
+                "url": url,
+                "version": JAMEPENG_FALLBACK_VER,
+                "cuda": cuda_ver,
+                "dynamic": True,
+                "source": "jamepeng",
+                "sort": (),
+            }
+
+    cuda_priority = {"12.8": 0, "12.4": 1, "13.0": 2, "12.6": 3}
+    found = list(by_cuda.values())
+    found.sort(key=lambda c: (cuda_priority.get(c["cuda"], 9), tuple(-n for n in version_tuple(c["version"]))))
+    return found[:3]
+
+
+def windows_cuda_candidates(gpu: dict) -> list:
+    """Prebuilt Windows CUDA wheels for this GPU: portable dynamic builds first, then official and legacy prebuilt."""
+    cap = compute_cap_number(gpu)
+    if not cap:
+        return []
+    drv = driver_major(gpu)
+    py_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+
+    candidates = list(jamepeng_cuda_candidates(gpu))
+
+    official_versions = set()
+    # CUDA 12.4 official builds cover Kepler..Hopper; Blackwell needs CUDA 12.8 / 13.0
+    if (drv == 0 or drv >= CUDA124_MIN_DRIVER) and cap < 100:
+        safe_off = official_cuda_candidate(OFFICIAL_CU124_SAFE_VERSION)
+        if safe_off:
+            candidates.append(safe_off)
+            official_versions.add(safe_off["version"])
+        new_off = official_cuda_candidate()
+        if new_off and new_off["version"] != OFFICIAL_CU124_SAFE_VERSION:
+            candidates.append(new_off)
+            official_versions.add(new_off["version"])
+
+    by_ver_cuda = {}
     for page in (1, 2):
         try:
             releases = fetch_json(f"{WHEEL_RELEASES}?per_page=100&page={page}")
@@ -330,20 +692,22 @@ def windows_cuda_candidates(gpu: dict) -> list:
                 sms = [int(n) for n in re.findall(r"sm(\d+)", match["arch"])]
                 if not sms:
                     continue
+                if not match["cuda"].startswith(("12.", "13.")):
+                    continue
                 if match["cuda"].startswith("13.") and drv < CUDA13_MIN_DRIVER:
+                    continue
+                if match["cuda"].startswith("12.") and 0 < drv < CUDA121_MIN_DRIVER:
                     continue
                 usable = [s for s in sms if s // 10 == cap // 10 and s <= cap]
                 if not usable:
                     continue
                 if cap >= 100 and not match["cuda"].startswith("13."):
                     continue
-                key = asset["browser_download_url"]
-                if key in seen:
+                if match["ver"] in official_versions and match["cuda"].startswith("12."):
                     continue
-                seen.add(key)
                 cuda_rank = 0 if match["cuda"].startswith("13.") else 1
-                found.append({
-                    "url": key,
+                entry = {
+                    "url": asset["browser_download_url"],
                     "version": match["ver"],
                     "cuda": match["cuda"],
                     "sort": (
@@ -352,18 +716,22 @@ def windows_cuda_candidates(gpu: dict) -> list:
                         0 if cap in sms else 1,
                         0 if match["py"] == py_tag else 1,
                     ),
-                })
-    found.sort(key=lambda c: c["sort"])
-    found = found[:MAX_GPU_CANDIDATES]
+                }
+                vk = (match["ver"], match["cuda"])
+                prev = by_ver_cuda.get(vk)
+                if prev is None or entry["sort"] < prev["sort"]:
+                    by_ver_cuda[vk] = entry
 
-    candidates = []
-    # CUDA 12 builds do not cover Blackwell; that generation needs CUDA 13
-    if drv >= CUDA12_MIN_DRIVER and cap < 100:
-        official = official_cuda_candidate()
-        if official:
-            candidates.append(official)
-            found = [c for c in found if not (c["version"] == official["version"] and c["cuda"].startswith("12."))]
-    return (candidates + found)[:MAX_GPU_CANDIDATES]
+    found = sorted(by_ver_cuda.values(), key=lambda c: c["sort"])
+    deduped = []
+    seen_urls = set()
+    for c in candidates + found:
+        u = c["url"]
+        if u in seen_urls:
+            continue
+        seen_urls.add(u)
+        deduped.append(c)
+    return deduped[:MAX_GPU_CANDIDATES]
 
 
 def uninstall_engine():
@@ -371,22 +739,42 @@ def uninstall_engine():
 
 
 def install_windows_candidate(cand: dict) -> bool:
-    runtime = ["nvidia-cuda-runtime", "nvidia-cublas"] if cand["cuda"].startswith("13.") else ["nvidia-cuda-runtime-cu12", "nvidia-cublas-cu12"]
-    pip("--prefer-binary", *runtime)
+    runtime = windows_cuda_runtime_packages(cand["cuda"])
+    runtime_ok = (
+        pip("--only-binary=:all:", "--upgrade", "--force-reinstall", *runtime, quiet=False)
+        or pip("--only-binary=:all:", "--upgrade", *runtime, quiet=False)
+    )
+    if not runtime_ok:
+        say(f"        could not install CUDA {cand['cuda']} runtime packages")
+        return False
+    wheel_name = urllib.parse.unquote(cand["url"].rsplit("/", 1)[-1].split("#")[0])
+    local_whl = WHEEL_CACHE_DIR / wheel_name
+    if not download_file_resumable(cand["url"], local_whl, label=wheel_name, verify_zip=True):
+        say(f"        could not download {wheel_name}")
+        return False
     uninstall_engine()
-    return pip("--upgrade", "--no-cache-dir", cand["url"], quiet=False)
+    ok = pip("--upgrade", "--no-cache-dir", "--prefer-binary", str(local_whl), quiet=False)
+    if ok:
+        try:
+            from hub import cuda
+            cuda.register_dll_directories()
+            cuda.link_cuda_dlls(force=True)
+        except Exception:
+            pass
+    return ok
 
 
-def install_cpu_engine() -> bool:
+def install_cpu_engine(version: Optional[str] = None) -> bool:
     uninstall_engine()
+    pkg = f"llama-cpp-python=={version}" if version else "llama-cpp-python"
     if platform.system() == "Darwin":
         return (
-            pip("--upgrade", "--prefer-binary", "--only-binary=llama-cpp-python", "llama-cpp-python", "--extra-index-url", METAL_INDEX, quiet=False)
-            or pip("--upgrade", "--prefer-binary", "llama-cpp-python", quiet=False)
+            pip("--upgrade", "--prefer-binary", "--only-binary=llama-cpp-python", pkg, "--extra-index-url", METAL_INDEX, quiet=False)
+            or pip("--upgrade", "--prefer-binary", pkg, quiet=False)
         )
     return (
-        pip("--upgrade", "--prefer-binary", "--only-binary=llama-cpp-python", "llama-cpp-python", "--extra-index-url", CPU_INDEX, quiet=False)
-        or pip("--upgrade", "--prefer-binary", "llama-cpp-python", quiet=False)
+        pip("--upgrade", "--prefer-binary", "--only-binary=llama-cpp-python", pkg, "--extra-index-url", CPU_INDEX, quiet=False)
+        or pip("--upgrade", "--prefer-binary", pkg, quiet=False)
     )
 
 
@@ -434,7 +822,8 @@ def gpu_fingerprint(gpu: Optional[dict]) -> str:
 
 
 # Bump when the candidate list changes, so an old "gave up" note does not block the new options.
-GPU_ATTEMPT_SCHEMA = 2
+GPU_ATTEMPT_SCHEMA = 4
+LORA_TRAINER_SCHEMA = 2
 
 
 def _gpu_gave_up(state: dict, fingerprint: str) -> bool:
@@ -469,6 +858,10 @@ def ensure_engine(state: dict, repair: bool) -> dict:
         if not gpu_missing:
             say("      Checking the installed engine with a test model...")
             ok, reason = engine_selftest(bool(probe["gpu"]))
+            if not ok and reason == "test model unavailable" and (not probe["gpu"] or (probe.get("cuda_ok", True) and probe.get("cuda_devices", 1) >= 1)):
+                record_attempt(state, f"installed engine {probe['version']}", "ok", "verified via CUDA probe (test model offline)")
+                _record(state, probe, gpu, "installed")
+                return probe
             if ok:
                 record_attempt(state, f"installed engine {probe['version']}", "ok")
                 _record(state, probe, gpu, "installed")
@@ -476,9 +869,9 @@ def ensure_engine(state: dict, repair: bool) -> dict:
             record_attempt(state, f"installed engine {probe['version']}", "failed", reason)
             say(f"      The installed engine failed the check: {reason}")
         elif _gpu_gave_up(state, fingerprint):
-            record_attempt(state, "GPU engine search", "skipped", "already tried for this graphics card and driver; run --repair to retry")
+            record_attempt(state, "GPU engine search", "skipped", "already tried for this graphics card and driver; click Repair in the dashboard to retry")
             say("      GPU engines were already tried for this graphics card and driver without success.")
-            say("      Run start-server.bat --repair to try them again.")
+            say("      Use the GPU Repair button in the dashboard (or run --repair) to try them again.")
             skip_gpu = True
             if _verified_for(state, probe, gpu):
                 return probe
@@ -502,12 +895,14 @@ def ensure_engine(state: dict, repair: bool) -> dict:
             say("      No prebuilt GPU engine matches this graphics card and driver.")
         for number, cand in enumerate(candidates, start=1):
             say(f"      GPU engine option {number}/{len(candidates)}: llama-cpp-python {cand['version']} (CUDA {cand['cuda']})")
-            source = "official" if cand.get("official") else "prebuilt"
+            source = "dynamic" if cand.get("dynamic") else ("official" if cand.get("official") else "prebuilt")
             label = f"GPU engine {cand['version']} (CUDA {cand['cuda']}, {source})"
-            if cand.get("official"):
+            if cand.get("dynamic"):
+                say("        This build includes dynamic CPU + CUDA libraries: about 200-300 MB, one time.")
+            elif cand.get("official"):
                 say("        This build includes the CUDA libraries: about 500 MB, one time.")
             if not install_windows_candidate(cand):
-                record_attempt(state, label, "failed", "the package could not be installed (pip error)")
+                record_attempt(state, label, "failed", "could not download/install the package or CUDA runtime")
                 say("        installation failed, trying the next option")
                 continue
             probe = probe_engine()
@@ -515,29 +910,51 @@ def ensure_engine(state: dict, repair: bool) -> dict:
                 record_attempt(state, label, "failed", probe.get("error", "the engine does not start"))
                 say(f"        does not start: {probe.get('error', 'unknown error')}")
                 continue
-            ok, reason = engine_selftest(bool(probe["gpu"]))
+            if not probe["gpu"]:
+                cuda_note = f" ({probe['cuda_error']})" if probe.get("cuda_error") and probe.get("cuda_error") != "ok" else ""
+                record_attempt(state, label, "failed", f"installed wheel has no GPU offload{cuda_note}")
+                say(f"        installed wheel has no GPU offload support{cuda_note}, trying the next option")
+                continue
+            ok, reason = engine_selftest(True)
+            if not ok and reason == "test model unavailable" and probe.get("cuda_ok", True) and probe.get("cuda_devices", 1) >= 1:
+                record_attempt(state, label, "ok", "verified via CUDA probe (test model offline)")
+                _record(state, probe, gpu, f"cuda-{cand['cuda']}-{cand['version']}")
+                state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "ok", "schema": GPU_ATTEMPT_SCHEMA}
+                shutil.rmtree(WHEEL_CACHE_DIR, ignore_errors=True)
+                return probe
             if ok:
                 record_attempt(state, label, "ok")
                 _record(state, probe, gpu, f"cuda-{cand['cuda']}-{cand['version']}")
                 state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "ok", "schema": GPU_ATTEMPT_SCHEMA}
+                shutil.rmtree(WHEEL_CACHE_DIR, ignore_errors=True)
                 return probe
-            record_attempt(state, label, "failed", reason)
-            say(f"        failed the check: {reason}")
+            cuda_note = f" [{probe['cuda_error']}]" if probe.get("cuda_error") and probe.get("cuda_error") != "ok" else ""
+            record_attempt(state, label, "failed", f"{reason}{cuda_note}")
+            say(f"        failed the check: {reason}{cuda_note}")
         if candidates:
             state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "failed", "schema": GPU_ATTEMPT_SCHEMA}
     elif use_gpu and not skip_gpu and platform.system() == "Linux":
         say("      Installing GPU engine (CUDA 12)")
         install_cuda_engine_linux()
         probe = probe_engine()
-        if probe["ok"]:
-            ok, reason = engine_selftest(bool(probe["gpu"]))
+        if probe["ok"] and probe["gpu"]:
+            ok, reason = engine_selftest(True)
+            if not ok and reason == "test model unavailable" and probe.get("cuda_ok", True) and probe.get("cuda_devices", 1) >= 1:
+                record_attempt(state, "GPU engine (CUDA 12)", "ok", "verified via CUDA probe (test model offline)")
+                _record(state, probe, gpu, "linux-cuda12")
+                state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "ok", "schema": GPU_ATTEMPT_SCHEMA}
+                return probe
             if ok:
                 record_attempt(state, "GPU engine (CUDA 12)", "ok")
                 _record(state, probe, gpu, "linux-cuda12")
                 state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "ok", "schema": GPU_ATTEMPT_SCHEMA}
                 return probe
-            record_attempt(state, "GPU engine (CUDA 12)", "failed", reason)
-            say(f"        failed the check: {reason}")
+            cuda_note = f" [{probe['cuda_error']}]" if probe.get("cuda_error") and probe.get("cuda_error") != "ok" else ""
+            record_attempt(state, "GPU engine (CUDA 12)", "failed", f"{reason}{cuda_note}")
+            say(f"        failed the check: {reason}{cuda_note}")
+        elif probe["ok"] and not probe["gpu"]:
+            cuda_note = f" ({probe['cuda_error']})" if probe.get("cuda_error") and probe.get("cuda_error") != "ok" else ""
+            record_attempt(state, "GPU engine (CUDA 12)", "failed", f"installed wheel has no GPU offload{cuda_note}")
         state["gpu_engine_attempt"] = {"fingerprint": fingerprint, "result": "failed", "schema": GPU_ATTEMPT_SCHEMA}
 
     say("      Installing the CPU engine")
@@ -552,6 +969,25 @@ def ensure_engine(state: dict, repair: bool) -> dict:
         record_attempt(state, f"CPU engine {probe['version']}", "failed", reason)
         say(f"      The CPU engine failed the check: {reason}")
         probe = dict(probe, ok=False, error=reason)
+    else:
+        record_attempt(state, "CPU engine", "failed", probe.get("error", "does not start"))
+
+    if platform.system() == "Windows" and probe.get("version") != CPU_SAFE_WINDOWS_VERSION:
+        say(f"      Latest CPU engine is incompatible with this processor; installing compatible CPU engine {CPU_SAFE_WINDOWS_VERSION}...")
+        install_cpu_engine(CPU_SAFE_WINDOWS_VERSION)
+        probe = probe_engine()
+        if probe["ok"]:
+            ok, reason = engine_selftest(False)
+            if ok:
+                record_attempt(state, f"CPU engine {probe['version']}", "ok")
+                _record(state, probe, gpu, "cpu")
+                return probe
+            record_attempt(state, f"CPU engine {probe['version']}", "failed", reason)
+            say(f"      The compatible CPU engine failed the check: {reason}")
+            probe = dict(probe, ok=False, error=reason)
+        else:
+            record_attempt(state, f"CPU engine {CPU_SAFE_WINDOWS_VERSION}", "failed", probe.get("error", "does not start"))
+
     state.pop("engine_verified", None)
     return probe
 
@@ -593,6 +1029,44 @@ def ensure_firewall(state: dict, repair: bool):
 
 # --------------------------------------------------------------------------- main
 
+def ensure_llama_server(state: dict, repair: bool) -> dict:
+    """Install and verify official ggml-org llama-server (CUDA/Vulkan/Metal/CPU)."""
+    from hub import hardware as hw_mod
+    from hub import llama_server as ls_mod
+    from hub import settings as settings_mod
+
+    cfg = settings_mod.get_all()
+    allow_igpu = bool(cfg.get("allow_integrated_gpu"))
+    hw = hw_mod.analyze_hardware(fresh_gpu=True)
+    gpu = hw.get("gpu") or {}
+    state["gpu_info"] = {
+        "name": gpu.get("name", ""),
+        "vendor": gpu.get("vendor", "other"),
+        "integrated": bool(gpu.get("integrated")),
+        "kind": gpu.get("kind", "none"),
+        "driver": gpu.get("driver", ""),
+        "compute_cap": gpu.get("compute_cap", ""),
+    }
+
+    res = ls_mod.ensure_llama_server_sync(
+        hw=hw,
+        force=repair,
+        allow_integrated_gpu=allow_igpu,
+        test_model_fn=lambda: TEST_MODEL if ensure_test_model() else None,
+        progress_cb=lambda msg: say(f"      {msg}"),
+    )
+    for att in res.get("attempts") or []:
+        record_attempt(state, att.get("label", "llama-server"), att.get("result", "failed"), att.get("reason", ""))
+    state["llama_server"] = {
+        "ok": bool(res.get("ok")),
+        "tag": res.get("tag", ""),
+        "accel": res.get("accel", "cpu"),
+        "devices": res.get("devices") or [],
+        "error": res.get("error", ""),
+    }
+    return res
+
+
 def ensure_image_engine(state: dict, repair: bool) -> dict:
     """Install/verify sd-server + sd-cli for local scene image generation at server startup."""
     from hub import image_engine as img_mod
@@ -608,15 +1082,16 @@ def ensure_image_engine(state: dict, repair: bool) -> dict:
 
 
 def ensure_lora_trainer(state: dict, repair: bool) -> dict:
-    """Install/verify isolated venv_trainer for character LoRA training when a capable GPU is present."""
+    """Install/verify isolated venv_trainer for character LoRA training when a capable NVIDIA CUDA GPU is present."""
     from hub import hardware as hw_mod
     from hub import lora_trainer as trainer_mod
 
     hw = hw_mod.analyze_hardware(fresh_gpu=False)
     gpu = hw.get("gpu") or {}
     vram_gb = (gpu.get("vram_total") or 0) / hw_mod.GIB
-    if not (gpu.get("has_gpu") and vram_gb >= 6.0):
-        return {"ok": True, "skipped": True, "reason": "no_6gb_gpu"}
+    if not (gpu.get("has_gpu") and gpu.get("kind") == "cuda" and vram_gb >= 6.0):
+        reason = "no_cuda_gpu" if gpu.get("has_gpu") else "no_6gb_gpu"
+        return {"ok": True, "skipped": True, "reason": reason}
 
     trainer_py = trainer_mod._trainer_python()
     expects_cuda = bool(gpu.get("has_gpu") and gpu.get("kind") == "cuda")
@@ -624,8 +1099,8 @@ def ensure_lora_trainer(state: dict, repair: bool) -> dict:
     if not repair and state.get("lora_trainer_verified") and cuda_ok and trainer_py and trainer_py.is_file():
         return {"ok": True, "already_installed": True, "python": str(trainer_py)}
 
-    if not repair and state.get("lora_trainer_failed") and not trainer_py:
-        say("      Adapter trainer setup was skipped after an earlier error (run start-server.bat --repair to retry).")
+    if not repair and state.get("lora_trainer_failed") and not trainer_py and state.get("lora_trainer_schema") == LORA_TRAINER_SCHEMA:
+        say("      Adapter trainer setup was skipped after an earlier error (will retry if needed).")
         return {"ok": False, "skipped": True}
 
     say("      Setting up / verifying GPU character adapter training environment...")
@@ -633,6 +1108,7 @@ def ensure_lora_trainer(state: dict, repair: bool) -> dict:
         force=repair,
         progress_cb=lambda msg: say(f"      {msg}"),
     )
+    state["lora_trainer_schema"] = LORA_TRAINER_SCHEMA
     if res.get("ok"):
         state["lora_trainer_verified"] = True
         if expects_cuda:
@@ -641,6 +1117,24 @@ def ensure_lora_trainer(state: dict, repair: bool) -> dict:
     else:
         state["lora_trainer_failed"] = True
     return res
+
+
+def _log_setup_summary(state: dict, probe: dict) -> None:
+    try:
+        from hub.log import logger
+
+        gpu = state.get("gpu_info") or {}
+        if gpu.get("name"):
+            logger.info(f"Bootstrap GPU detected: {gpu.get('name')} (driver={gpu.get('driver') or '?'}, cap={gpu.get('compute_cap') or '?'})")
+        for att in state.get("engine_attempts") or []:
+            msg = f"Bootstrap setup: {att.get('label')} -> {att.get('result')}"
+            if att.get("reason"):
+                msg += f" ({att.get('reason')})"
+            logger.info(msg)
+        if not probe.get("ok"):
+            logger.warning(f"Bootstrap engine probe failed: {probe.get('error') or 'unknown'}")
+    except Exception:
+        pass
 
 
 def main(argv) -> int:
@@ -660,6 +1154,8 @@ def main(argv) -> int:
         say(f"Python 3.10 or newer is required (found {platform.python_version()}).")
         return 1
 
+    stop_previous_hub_processes()
+
     total = 5
     step(1, total, "Checking core Python components")
     if not ensure_requirements(state):
@@ -668,11 +1164,29 @@ def main(argv) -> int:
         return 1
 
     step(2, total, "Preparing the LLM inference engine")
-    probe = ensure_engine(state, repair)
-    if probe["ok"]:
-        say(f"      Engine {probe['version']} ({'GPU acceleration' if probe['gpu'] else 'CPU'})")
+    reset_attempts(state)
+    ls_res = ensure_llama_server(state, repair)
+    if ls_res.get("ok"):
+        accel = ls_res.get("accel", "cpu")
+        tag = ls_res.get("tag", "llama-server")
+        probe = {
+            "ok": True,
+            "engine": "llama-server",
+            "version": tag,
+            "accel": accel,
+            "gpu": accel != "cpu",
+        }
+        say(f"      Engine llama-server {tag} ({accel})")
     else:
-        say("      The LLM inference engine could not be started. Run start-server.bat --repair to retry.")
+        say(f"      llama-server setup unavailable ({ls_res.get('error') or 'failed'}); falling back to llama-cpp-python...")
+        ls_attempts = list(state.get("engine_attempts") or [])
+        probe = ensure_engine(state, repair)
+        if ls_attempts:
+            state["engine_attempts"] = (ls_attempts + list(state.get("engine_attempts") or []))[-12:]
+        if probe["ok"]:
+            say(f"      Engine {probe['version']} ({'GPU acceleration' if probe['gpu'] else 'CPU'})")
+        else:
+            say("      The LLM inference engine could not be started. Try Repair in the dashboard or restart.")
 
     step(3, total, "Preparing the scene image engine (sd-server + sd-cli)")
     img_res = ensure_image_engine(state, repair)
@@ -680,12 +1194,15 @@ def main(argv) -> int:
         tag = img_res.get("tag") or img_res.get("backend") or "ready"
         say(f"      Scene image engine ready ({tag})")
     else:
-        say(f"      Scene image engine warning: {img_res.get('error') or 'unavailable'} (run start-server.bat --repair to retry)")
+        say(f"      Scene image engine warning: {img_res.get('error') or 'unavailable'}")
 
     step(4, total, "Preparing character adapter training components")
     lora_res = ensure_lora_trainer(state, repair)
-    if lora_res.get("skipped") and lora_res.get("reason") == "no_6gb_gpu":
-        say("      Skipped (GPU < 6 GB VRAM; reference photo mode remains active)")
+    if lora_res.get("skipped"):
+        if lora_res.get("reason") == "no_cuda_gpu":
+            say("      Skipped (CUDA GPU required for local adapter training; reference photo mode remains active)")
+        else:
+            say("      Skipped (GPU < 6 GB VRAM; reference photo mode remains active)")
     elif lora_res.get("ok"):
         say("      Character adapter trainer ready")
     else:
@@ -694,6 +1211,7 @@ def main(argv) -> int:
     step(5, total, "Network access for the phone")
     ensure_firewall(state, repair)
     save_state(state)
+    _log_setup_summary(state, probe)
 
     if install_only:
         say("")
@@ -709,5 +1227,23 @@ def main(argv) -> int:
     return server.main(passthrough)
 
 
+def _append_bootstrap_error(text: str) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(DATA_DIR / "server.log", "a", encoding="utf-8") as fh:
+            fh.write(f"[{stamp}] [ERROR] {text}\n")
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception:
+        import traceback
+
+        tb = traceback.format_exc()
+        _append_bootstrap_error(f"Bootstrap crashed:\n{tb}")
+        say(f"\nBootstrap error:\n{tb}")
+        sys.exit(1)

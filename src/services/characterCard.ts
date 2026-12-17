@@ -1,4 +1,5 @@
-import type { Character, CharacterImageGenConfig } from '../types';
+import type { Character, CharacterImageGenConfig, Lorebook, LorebookEntry } from '../types/index.ts';
+import { exportCharacterBookV2, parseStLorebookObject } from './lorebook/stFormat.ts';
 
 export interface ParsedCharacterCard {
   name: string;
@@ -9,6 +10,7 @@ export interface ParsedCharacterCard {
   greetingEnabled: boolean;
   avatar?: string;
   imageGen?: CharacterImageGenConfig;
+  characterBook?: { book: Lorebook; entries: LorebookEntry[] };
 }
 
 function decodeBase64Utf8(b64: string): string {
@@ -126,6 +128,24 @@ export function parseCharacterCardJson(rawText: string, avatarDataUrl?: string):
       ? (slxExt.imageGen as CharacterImageGenConfig)
       : undefined;
 
+  const rawBook =
+    nested.character_book && typeof nested.character_book === 'object'
+      ? nested.character_book
+      : parsed.character_book && typeof parsed.character_book === 'object'
+        ? parsed.character_book
+        : null;
+  let characterBook: { book: Lorebook; entries: LorebookEntry[] } | undefined;
+  if (rawBook) {
+    try {
+      const parsedBook = parseStLorebookObject(rawBook, { fallbackName: `${name} Lorebook` });
+      if (parsedBook.entries.length > 0 || (rawBook as any).name) {
+        characterBook = parsedBook;
+      }
+    } catch {
+      // ignore invalid character_book
+    }
+  }
+
   return {
     name,
     description: combinedDesc,
@@ -135,6 +155,7 @@ export function parseCharacterCardJson(rawText: string, avatarDataUrl?: string):
     greetingEnabled,
     avatar,
     imageGen,
+    ...(characterBook ? { characterBook } : {}),
   };
 }
 
@@ -164,7 +185,10 @@ export function parseCharacterCardFile(
 }
 
 /** Serialize a Silklora Character to SillyTavern CharaCard V2 compatible JSON. */
-export function exportCharacterCardV2Json(character: Character): string {
+export function exportCharacterCardV2Json(
+  character: Character,
+  attachedBook?: { book: Lorebook; entries: LorebookEntry[] } | null
+): string {
   const payload = {
     spec: 'chara_card_v2',
     spec_version: '2.0',
@@ -177,6 +201,9 @@ export function exportCharacterCardV2Json(character: Character): string {
       mes_example: character.exampleDialogue || '',
       creator_notes: 'Exported from SilkloraAI',
       tags: ['silklora'],
+      ...(attachedBook
+        ? { character_book: exportCharacterBookV2(attachedBook.book, attachedBook.entries) }
+        : {}),
       extensions: {
         silklora: {
           greetingEnabled: character.greetingEnabled,

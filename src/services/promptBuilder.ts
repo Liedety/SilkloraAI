@@ -65,6 +65,13 @@ export interface PromptBuildParams {
   language?: 'en' | 'ru';
   /** Affinity and memories are sent in the scene note at the end of the conversation instead. */
   dynamicTail?: boolean;
+  /** Activated World Info / Lorebook blocks keyed by ST insertion position. */
+  lorebookBefore?: string;
+  lorebookAfter?: string;
+  lorebookEmTop?: string;
+  lorebookEmBottom?: string;
+  lorebookAnTop?: string;
+  lorebookAnBottom?: string;
 }
 
 export interface ParsedLengthOverride {
@@ -268,6 +275,12 @@ export function buildSystemPrompt(params: PromptBuildParams): string {
     contextSummary,
     language = 'en',
     dynamicTail = false,
+    lorebookBefore,
+    lorebookAfter,
+    lorebookEmTop,
+    lorebookEmBottom,
+    lorebookAnTop,
+    lorebookAnBottom,
   } = params;
 
   const ru = language === 'ru';
@@ -322,12 +335,20 @@ ${emoTag}<thought>He is pushing too hard. If I give in now, he'll think I'm weak
     }
   }
 
+  // World Info / Lorebook: before_char
+  if (lorebookBefore && lorebookBefore.trim()) {
+    const resolvedLore = resolvePlaceholders(lorebookBefore.trim());
+    prompt += `\n### ${ru ? 'СВЕДЕНИЯ О МИРЕ (ДО ПЕРСОНАЖА)' : 'WORLD INFO (BEFORE CHARACTER)'}:\n${resolvedLore}\n`;
+  }
+
   // Active Character identity (+ optional Scenario & Example Dialogue)
   if (currentSpeaker) {
     const charDesc = resolvePlaceholders(currentSpeaker.description || '');
     const charScenario = resolvePlaceholders(currentSpeaker.scenario?.trim() || '');
     const charExamples = resolvePlaceholders(currentSpeaker.exampleDialogue?.trim() || '');
     const charGender = inferGrammaticalGender(charDesc);
+    const emTopBlock = lorebookEmTop?.trim() ? resolvePlaceholders(lorebookEmTop.trim()) : '';
+    const emBottomBlock = lorebookEmBottom?.trim() ? resolvePlaceholders(lorebookEmBottom.trim()) : '';
 
     if (ru) {
       prompt += `\n### ТВОЯ РОЛЬ: ${currentSpeaker.name.toUpperCase()}\n`;
@@ -343,9 +364,15 @@ ${emoTag}<thought>He is pushing too hard. If I give in now, he'll think I'm weak
       if (charScenario) {
         prompt += `\nИсходная ситуация и сценарий:\n${charScenario}\n`;
       }
+      if (emTopBlock) {
+        prompt += `\n### СВЕДЕНИЯ О МИРЕ (ПЕРЕД ПРИМЕРАМИ):\n${emTopBlock}\n`;
+      }
       if (charExamples) {
         const cappedEx = charExamples.length > 900 ? charExamples.slice(0, 900).trim() + '\n...' : charExamples;
         prompt += `\n### ПРИМЕРЫ МАНИЕР И ДИАЛОГА:\n${cappedEx.replace(/<START>/gi, '---')}\n`;
+      }
+      if (emBottomBlock) {
+        prompt += `\n### СВЕДЕНИЯ О МИРЕ (ПОСЛЕ ПРИМЕРОВ):\n${emBottomBlock}\n`;
       }
       if (group?.characterRoles?.[currentSpeaker.id]) {
         prompt += `Твоя роль в группе: **${group.characterRoles[currentSpeaker.id]}**. Действуй строго в этой роли.\n`;
@@ -364,9 +391,15 @@ ${emoTag}<thought>He is pushing too hard. If I give in now, he'll think I'm weak
       if (charScenario) {
         prompt += `\nScenario & Setting:\n${charScenario}\n`;
       }
+      if (emTopBlock) {
+        prompt += `\n### WORLD INFO (TOP OF EXAMPLES):\n${emTopBlock}\n`;
+      }
       if (charExamples) {
         const cappedEx = charExamples.length > 900 ? charExamples.slice(0, 900).trim() + '\n...' : charExamples;
         prompt += `\n### EXAMPLE DIALOGUE & VOICE:\n${cappedEx.replace(/<START>/gi, '---')}\n`;
+      }
+      if (emBottomBlock) {
+        prompt += `\n### WORLD INFO (BOTTOM OF EXAMPLES):\n${emBottomBlock}\n`;
       }
       if (group?.characterRoles?.[currentSpeaker.id]) {
         prompt += `Your assigned role in this group: **${group.characterRoles[currentSpeaker.id]}**. Act strictly in accordance with this role!\n`;
@@ -428,6 +461,12 @@ ${emoTag}<thought>He is pushing too hard. If I give in now, he'll think I'm weak
 - NEVER prefix your reply with any character name.\n`;
       }
     }
+  }
+
+  // World Info / Lorebook: after_char
+  if (lorebookAfter && lorebookAfter.trim()) {
+    const resolvedLoreAfter = resolvePlaceholders(lorebookAfter.trim());
+    prompt += `\n### ${ru ? 'СВЕДЕНИЯ О МИРЕ И ЛОР' : 'WORLD INFO & LORE'}:\n${resolvedLoreAfter}\n`;
   }
 
   // User Persona
@@ -565,6 +604,10 @@ Instruction: ${anchorStyleInstruction}
     }
   }
 
+  if (lorebookAnTop && lorebookAnTop.trim()) {
+    prompt += `\n### ${ru ? 'ЛОР (НАЧАЛО ЗАМЕТКИ)' : 'WORLD INFO (AUTHOR NOTE TOP)'}:\n${resolvePlaceholders(lorebookAnTop.trim())}\n`;
+  }
+
   // Permanent Chat Directives placed AFTER style & default length so user directives win recency
   if (chatDirectives && chatDirectives.trim()) {
     const resolvedDir = resolvePlaceholders(chatDirectives.trim());
@@ -581,6 +624,10 @@ Instruction: ${anchorStyleInstruction}
       }
       prompt += '\n';
     }
+  }
+
+  if (lorebookAnBottom && lorebookAnBottom.trim()) {
+    prompt += `\n### ${ru ? 'ЛОР (КОНЕЦ ЗАМЕТКИ)' : 'WORLD INFO (AUTHOR NOTE BOTTOM)'}:\n${resolvePlaceholders(lorebookAnBottom.trim())}\n`;
   }
 
   if (turnLengthOverride) {

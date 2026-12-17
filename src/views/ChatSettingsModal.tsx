@@ -27,6 +27,7 @@ import type {
 import { translations } from '../i18n';
 import { AvatarImage } from '../components/AvatarImage';
 import { AppSelect } from '../components/AppSelect';
+import { LorebookPicker } from '../components/LorebookPicker';
 import { MemoryGraphView } from '../components/MemoryGraphView';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import {
@@ -364,6 +365,14 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
                   className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/35 resize-none leading-relaxed"
                 />
               </div>
+
+              <LorebookPicker
+                language={language}
+                selectedIds={session.lorebookIds || []}
+                onChange={(nextIds) => {
+                  db.chats.update(session.id, { lorebookIds: nextIds });
+                }}
+              />
 
               {/* Scene State & Location Anchor */}
               <div className="p-3.5 bg-silk-900 border hairline-border space-y-2.5">
