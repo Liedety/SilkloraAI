@@ -66,7 +66,7 @@ class VisionGuardTests(unittest.TestCase):
         elapsed = time.monotonic() - t0
         self.assertEqual(st.status_code, 200)
         data = st.json()
-        self.assertEqual(data["version"], "2.2.0-beta.1")
+        self.assertEqual(data["version"], "2.1.2")
         self.assertIn("engine", data)
         self.assertIn("model", data)
         self.assertIn("image_engine", data)
