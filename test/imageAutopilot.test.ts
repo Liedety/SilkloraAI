@@ -605,3 +605,56 @@ test('guided pipeline aborts early without downloading when CUDA GPU is unavaila
   assert.equal(downloadCalled, false);
   assert.match(res.summary, /CUDA/);
 });
+
+test('runImageAutopilot includes conversationHistory as previous_turns for follow-up console commands', async () => {
+  let capturedUserPayload = '';
+  const res = await runImageAutopilot({
+    goal: 'Теперь подними качество выше',
+    language: 'ru',
+    conversationHistory: [
+      { role: 'user', content: 'Проверь состояние ПК-хаба' },
+      { role: 'assistant', content: 'Активна модель pony_v6.safetensors, свободно 42 ГБ.' },
+    ],
+    settings: {
+      id: 'default',
+      language: 'ru',
+      textModel: 'test',
+      visionModel: 'test',
+      textStyleId: 'immersive',
+      theme: {} as any,
+      contextWindowSize: 20,
+      localHubUrl: 'http://127.0.0.1:8080/v1',
+      autoImageManager: true,
+      autoImageConfirmActions: false,
+    },
+    deps: {
+      pollIntervalMs: 1,
+      callLlm: async (messages) => {
+        capturedUserPayload = messages[1]?.content || '';
+        return JSON.stringify({ tool: 'finish', args: { ready: true, summary: 'Готово.' } });
+      },
+      hub: {
+        getState: async () => sampleHubState(),
+        searchHf: async () => [],
+        inspectHf: async () => ({}),
+        startDownload: async () => ({ ok: true, files: [] }),
+        cancelDownload: async () => {},
+        repairCompanions: async () => ({}),
+        updateSettings: async (_u, _k, patch) => patch,
+        installEngine: async () => ({}),
+        installTrainer: async () => ({}),
+        moveToLora: async () => ({}),
+        moveToImage: async () => ({}),
+        deleteFile: async () => ({}),
+        trainLora: async () => ({ status: 'done' }),
+        loraStatus: async () => ({ job: { status: 'done' } }),
+      },
+    },
+  });
+
+  assert.equal(res.ok, true);
+  const parsed = JSON.parse(capturedUserPayload);
+  assert.equal(parsed.goal, 'Теперь подними качество выше');
+  assert.equal(parsed.previous_turns.length, 2);
+  assert.match(parsed.previous_turns[1].content, /pony_v6/);
+});

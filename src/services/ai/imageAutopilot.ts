@@ -437,6 +437,7 @@ Rules:
 - After inspect_hf_repo confirms a valid repo, call download_model with use_recommended=true.
 - Keep at least 5 GB free disk space. Never use .gguf for LoRA training.
 - Never repeat the exact same call after receiving its result.
+- If the user message includes "previous_turns", treat them as earlier console commands and results for follow-up context, and execute the new "goal".
 - Keep summaries concise and write final summary in ${replyLang}.`;
 }
 
@@ -477,6 +478,7 @@ export async function runImageAutopilot(params: {
   deps?: RunAutopilotDependencies;
   useGuidedPipeline?: boolean;
   skipTrainingIfLoraExists?: boolean;
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }): Promise<AutopilotResult> {
   const { goal, settings, activeApiKey, language, character, signal, callbacks, deps } = params;
   const hubUrl = settings?.localHubUrl;
@@ -592,6 +594,16 @@ export async function runImageAutopilot(params: {
     }
   }
 
+  const priorTurns = Array.isArray(params.conversationHistory)
+    ? params.conversationHistory
+        .slice(-8)
+        .map((m) => ({
+          role: m.role,
+          content: String(m.content || '').trim().slice(0, 600),
+        }))
+        .filter((m) => m.content.length > 0)
+    : [];
+
   let latestHubState: HubAdminState | null = null;
   const messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: buildSystemPrompt(language) },
@@ -599,6 +611,7 @@ export async function runImageAutopilot(params: {
       role: 'user',
       content: JSON.stringify({
         goal,
+        ...(priorTurns.length > 0 ? { previous_turns: priorTurns } : {}),
         style_preference: settings?.autoImageStyleHint || character?.styleHint || '',
         character: character
           ? {
