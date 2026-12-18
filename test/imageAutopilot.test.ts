@@ -407,3 +407,201 @@ test('runImageAutopilot resolves use_recommended bundle and awaits async trainer
   assert.equal(downloadedFiles[1].aux_role, 'vae');
   assert.ok(trainerPolls >= 3);
 });
+
+test('parseAutopilotAction repairs {"tool":"name":{...}} small-model quirk', () => {
+  assert.deepEqual(
+    parseAutopilotAction('{"tool":"move_file_to_image":{"filename":"model.safetensors"}}'),
+    { tool: 'move_file_to_image', args: { filename: 'model.safetensors' } }
+  );
+  assert.deepEqual(
+    parseAutopilotAction('{"tool":"train_character_lora":{"base_model":"sdxl.safetensors","trigger_word":"slx_lisa"}}'),
+    { tool: 'train_character_lora', args: { base_model: 'sdxl.safetensors', trigger_word: 'slx_lisa' } }
+  );
+});
+
+test('guided pipeline completes full LoRA setup and training even when LLM returns garbage', async () => {
+  const inspectedRepos: string[] = [];
+  let engineInstalled = false;
+  let trainerPolls = 0;
+  let trainPolls = 0;
+  let capturedTrigger = '';
+  let capturedBase = '';
+
+  const res = await runImageAutopilot({
+    goal: 'Train LoRA for Лиса',
+    language: 'ru',
+    useGuidedPipeline: true,
+    settings: {
+      id: 'default',
+      language: 'ru',
+      textModel: 'qwen-rp',
+      visionModel: 'qwen-rp',
+      textStyleId: 'immersive',
+      theme: {} as any,
+      contextWindowSize: 20,
+      localHubUrl: 'http://127.0.0.1:8080/v1',
+      autoImageManager: true,
+      autoImageConfirmActions: false,
+    },
+    character: {
+      name: 'Лиса',
+      description: 'Рыжая фурри лиса с пушистым хвостом',
+      mode: 'lora',
+      referenceImages: ['data:image/png;base64,iVBORw0KGgo='],
+    },
+    deps: {
+      pollIntervalMs: 1,
+      callLlm: async () => '{"tool":"train_character_lora":{"base_model":"fake/broken',
+      hub: {
+        getState: async () => {
+          if (engineInstalled) {
+            trainerPolls++;
+          }
+          return sampleHubState({
+            image_engine: {
+              sdcpp: {
+                installed: engineInstalled,
+                backend: 'cuda',
+                install: engineInstalled ? { status: 'done', progress: 100 } : { status: 'idle' },
+              },
+            },
+            lora_trainer: {
+              installed: trainerPolls >= 2,
+              gpu_ok: true,
+              vram_gb: 8,
+              install:
+                trainerPolls === 1
+                  ? { status: 'installing', progress: 50, message: 'Installing torch' }
+                  : { status: 'done', progress: 100 },
+              job: { status: 'idle' },
+            },
+            settings: {
+              image_backend: 'sdcpp',
+              image_model: inspectedRepos.length > 0 ? 'pony_v6.safetensors' : '',
+            },
+            library: {
+              models:
+                inspectedRepos.length > 0
+                  ? [
+                      {
+                        filename: 'pony_v6.safetensors',
+                        family: 'sdxl',
+                        format: 'safetensors',
+                        weight_role: 'checkpoint',
+                        ready_to_run: true,
+                      },
+                    ]
+                  : [],
+              loras: [],
+            },
+          });
+        },
+        searchHf: async () => [],
+        inspectHf: async (_u, _k, repoId) => {
+          inspectedRepos.push(repoId);
+          return {
+            family: 'sdxl',
+            trainable_lora: true,
+            recommended_download: {
+              file: {
+                filename: 'ponyDiffusionV6XL.safetensors',
+                local_name: 'pony_v6.safetensors',
+                role: 'image',
+                size_bytes: 2 * 1024 ** 3,
+              },
+              companions: [],
+              total_bytes: 2 * 1024 ** 3,
+            },
+            files: [],
+          };
+        },
+        startDownload: async () => ({ ok: true, files: ['pony_v6.safetensors'] }),
+        cancelDownload: async () => {},
+        repairCompanions: async () => ({}),
+        updateSettings: async (_u, _k, patch) => patch,
+        installEngine: async () => {
+          engineInstalled = true;
+          return { status: 'done' };
+        },
+        installTrainer: async () => ({ status: 'creating_venv' }),
+        moveToLora: async () => ({}),
+        moveToImage: async () => ({}),
+        deleteFile: async () => ({}),
+        trainLora: async (_u, payload) => {
+          capturedTrigger = payload.trigger_word;
+          capturedBase = payload.base_model || '';
+          return { status: 'training', progress: 10, step: 10, total_steps: 100 };
+        },
+        loraStatus: async () => {
+          trainPolls++;
+          return trainPolls < 2
+            ? { job: { status: 'training', stage: 'training', progress: 60, step: 60, total_steps: 100 } }
+            : { job: { status: 'done', progress: 100, output_file: 'lisa_lora.safetensors' } };
+        },
+      },
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(inspectedRepos[0], 'LyliaEngine/Pony_Diffusion_V6_XL');
+  assert.equal(capturedBase, 'pony_v6.safetensors');
+  assert.equal(capturedTrigger, 'slx_lisa');
+  assert.equal(res.updatedImageGen?.loraName, 'lisa_lora.safetensors');
+  assert.equal(res.updatedImageGen?.loraTrigger, 'slx_lisa');
+});
+
+test('guided pipeline aborts early without downloading when CUDA GPU is unavailable for LoRA', async () => {
+  let downloadCalled = false;
+  const res = await runImageAutopilot({
+    goal: 'Train LoRA',
+    language: 'ru',
+    useGuidedPipeline: true,
+    settings: {
+      id: 'default',
+      language: 'ru',
+      textModel: 'test',
+      visionModel: 'test',
+      textStyleId: 'immersive',
+      theme: {} as any,
+      contextWindowSize: 20,
+      localHubUrl: 'http://127.0.0.1:8080/v1',
+      autoImageManager: true,
+      autoImageConfirmActions: false,
+    },
+    character: {
+      name: 'Fox',
+      mode: 'lora',
+      referenceImages: ['data:image/png;base64,iVBORw0KGgo='],
+    },
+    deps: {
+      pollIntervalMs: 1,
+      callLlm: async () => 'invalid',
+      hub: {
+        getState: async () =>
+          sampleHubState({
+            lora_trainer: { installed: false, gpu_ok: false, vram_gb: 0 },
+          }),
+        searchHf: async () => [],
+        inspectHf: async () => ({}),
+        startDownload: async () => {
+          downloadCalled = true;
+          return { ok: true, files: [] };
+        },
+        cancelDownload: async () => {},
+        repairCompanions: async () => ({}),
+        updateSettings: async (_u, _k, patch) => patch,
+        installEngine: async () => ({}),
+        installTrainer: async () => ({}),
+        moveToLora: async () => ({}),
+        moveToImage: async () => ({}),
+        deleteFile: async () => ({}),
+        trainLora: async () => ({ status: 'done' }),
+        loraStatus: async () => ({ job: { status: 'done' } }),
+      },
+    },
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(downloadCalled, false);
+  assert.match(res.summary, /CUDA/);
+});

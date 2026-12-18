@@ -164,17 +164,91 @@ export function parseAutopilotAction(rawText: string): AutopilotToolCall | null 
   candidates.push(clean);
 
   for (const block of candidates) {
-    for (const jsonText of extractBalancedJsonObjects(block)) {
-      try {
-        const parsed = JSON.parse(jsonText);
-        const normalized = normalizeParsedAction(parsed);
-        if (normalized) return normalized;
-      } catch {
-        // try next balanced JSON block
+    const normalizedCandidates = [
+      block,
+      // Repair small-model quirk: {"tool":"some_tool":{...}} -> {"tool":"some_tool","args":{...}}
+      block.replace(
+        /("\s*(?:tool|name|action|function)"\s*:\s*"[^"]+"\s*)\s*:\s*(\{)/i,
+        '$1, "args": $2'
+      ),
+    ];
+    for (const candidateText of normalizedCandidates) {
+      for (const jsonText of extractBalancedJsonObjects(candidateText)) {
+        try {
+          const parsed = JSON.parse(jsonText);
+          const normalized = normalizeParsedAction(parsed);
+          if (normalized) return normalized;
+        } catch {
+          // try next balanced JSON block
+        }
       }
     }
   }
   return null;
+}
+
+const CYRILLIC_TO_LATIN: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
+  и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+  с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch',
+  ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+function buildSafeTriggerWord(name: string): string {
+  const lower = String(name || '').toLowerCase();
+  let ascii = '';
+  for (const ch of lower) {
+    if (/[a-z0-9]/.test(ch)) ascii += ch;
+    else if (ch in CYRILLIC_TO_LATIN) ascii += CYRILLIC_TO_LATIN[ch];
+    else if (ascii && !ascii.endsWith('_')) ascii += '_';
+  }
+  const clean = ascii.replace(/^_+|_+$/g, '').replace(/_+/g, '_').slice(0, 18);
+  return `slx_${clean || 'character'}`;
+}
+
+type DetectedStyle = 'furry' | 'anime' | 'realistic' | 'fantasy';
+
+const CURATED_REPOS_BY_STYLE: Record<DetectedStyle, string[]> = {
+  furry: [
+    'LyliaEngine/Pony_Diffusion_V6_XL',
+    'OnomaAIResearch/Illustrious-xl-early-release-v0',
+    'Lykon/dreamshaper-xl-v2-turbo',
+  ],
+  anime: [
+    'OnomaAIResearch/Illustrious-xl-early-release-v0',
+    'cagliostrolab/animagine-xl-3.1',
+    'LyliaEngine/Pony_Diffusion_V6_XL',
+  ],
+  realistic: [
+    'RunDiffusion/Juggernaut-XL-v9',
+    'Lykon/dreamshaper-xl-v2-turbo',
+  ],
+  fantasy: [
+    'Lykon/dreamshaper-xl-v2-turbo',
+    'OnomaAIResearch/Illustrious-xl-early-release-v0',
+    'RunDiffusion/Juggernaut-XL-v9',
+  ],
+};
+
+const STYLE_SEARCH_QUERIES: Record<DetectedStyle, string[]> = {
+  furry: ['pony diffusion xl', 'illustrious xl'],
+  anime: ['illustrious xl', 'animagine xl'],
+  realistic: ['juggernaut xl', 'sdxl'],
+  fantasy: ['dreamshaper xl', 'illustrious xl'],
+};
+
+function detectStyleHeuristic(text: string): DetectedStyle {
+  const s = String(text || '').toLowerCase();
+  if (/furry|anthro|kemono|fox|wolf|catboy|catgirl|foxboy|foxgirl|kitsune|лис|волк|фурри|антро|зверолюд|пушист|хвост/.test(s)) {
+    return 'furry';
+  }
+  if (/photo|realis|dslr|35mm|реализ|фото|кинематограф/.test(s)) {
+    return 'realistic';
+  }
+  if (/anime|manga|cel|2d|аниме|манг|иллюстр|тян|кун/.test(s)) {
+    return 'anime';
+  }
+  return 'fantasy';
 }
 
 function buildFilesFromRecommended(info: any): HubDownloadFileSpec[] {
@@ -332,37 +406,37 @@ function summarizeHubStateForLlm(st: HubAdminState): Record<string, unknown> {
 function buildSystemPrompt(language: Language): string {
   const replyLang = language === 'ru' ? 'Russian' : 'English';
   return `You are the SilkloraAI Autonomous Image Hub Manager running on the user's phone to control their PC Local AI Hub.
-You MUST respond with EXACTLY ONE valid JSON object per turn (no prose outside JSON, no markdown):
-{"tool": "<tool_name>", "args": { ... }}
+You MUST respond with EXACTLY ONE valid JSON object per turn (no prose outside JSON, no markdown).
+Always use EXACTLY the keys "tool" and "args":
+Example 1: {"tool": "get_hub_state", "args": {}}
+Example 2: {"tool": "download_model", "args": {"repo_id": "owner/repo", "use_recommended": true, "reason": "fits VRAM"}}
 
-Available tools:
-1. get_hub_state {} -> inspect GPU, VRAM, RAM, free disk (keep >= 5 GB reserve), engines, installed models/companions/LoRAs, settings.
-2. search_hf_models {"query": "illustrious xl", "kind": "image"|"lora"|"image_aux"} -> search Hugging Face repos.
-3. inspect_hf_repo {"repo_id": "owner/repo", "kind": "image"|"lora"|"image_aux"} -> inspect family, trainable_lora, supports_refs, recommended_download, files.
-4. download_model {"repo_id": "owner/repo", "use_recommended": true, "reason": "..."} -> downloads the inspected recommended bundle (main file + required companions) and waits until finished. You may also pass "files": [...] explicitly.
-5. repair_companions {"model": "filename.gguf", "reason": "..."} -> downloads missing VAE/CLIP/T5 companions for an installed model and waits until finished.
-6. select_image_settings {"model": "optional.safetensors", "backend": "sdcpp"|"auto"|"comfyui"|"a1111", "image_quality": "fast"|"balanced"|"quality", "image_steps": 0, "image_cfg": 0, "image_width": 896, "image_height": 640, "image_sampler": "euler"} -> configure active model and quality.
-7. install_image_engine {"reason": "..."} -> installs sd-server if missing and waits until finished.
-8. install_lora_trainer {"reason": "..."} -> installs CUDA PyTorch LoRA trainer if missing and waits until finished.
-9. train_character_lora {"base_model": "optional_sdxl.safetensors", "trigger_word": "slx_name", "appearance_prompt": "english tags", "steps": 0, "reason": "..."} -> trains LoRA using the character's uploaded reference photos and waits until done.
-10. move_file_to_lora {"filename": "..."} -> fix a LoRA accidentally placed in image models.
-11. move_file_to_image {"filename": "..."} -> fix a full checkpoint accidentally placed in loras.
-12. delete_image_file {"kind": "model"|"aux"|"lora", "filename": "...", "reason": "..."} -> delete file from PC disk (only when requested or needed to free disk space).
-13. update_character_image_config {"appearancePrompt": "english visual description", "styleHint": "...", "loraName": "...", "loraTrigger": "...", "mode": "reference"|"lora", "enabled": true} -> save config to the character card.
-14. finish {"ready": true|false, "summary": "short final report in ${replyLang}"} -> stop and report outcome.
+Available tools (pass their parameters inside "args"):
+1. get_hub_state — inspect GPU, VRAM, RAM, disk (5 GB reserve), engines, installed models/LoRAs, settings.
+2. search_hf_models — args: query, kind ("image" | "lora" | "image_aux").
+3. inspect_hf_repo — args: repo_id, kind ("image" | "lora" | "image_aux").
+4. download_model — args: repo_id, use_recommended (true), reason (optional files array).
+5. repair_companions — args: model, reason.
+6. select_image_settings — args: model, backend, image_quality, image_steps, image_cfg, image_width, image_height, image_sampler.
+7. install_image_engine — args: reason.
+8. install_lora_trainer — args: reason.
+9. train_character_lora — args: base_model, trigger_word, appearance_prompt, steps, reason.
+10. move_file_to_lora — args: filename.
+11. move_file_to_image — args: filename.
+12. delete_image_file — args: kind ("model" | "aux" | "lora"), filename, reason.
+13. update_character_image_config — args: appearancePrompt, styleHint, loraName, loraTrigger, mode ("reference" | "lora"), enabled.
+14. finish — args: ready (boolean), summary (short final report in ${replyLang}).
 
 Rules:
+- NEVER write {"tool": "name": {...}}. ALWAYS write {"tool": "name", "args": {...}}.
 - ALWAYS call get_hub_state first if you do not have current hub state yet.
 - Prefer already-installed compatible ready models over downloading new ones.
-- For LoRA training, check lora_trainer.gpu_ok FIRST. If gpu_ok is false (no NVIDIA CUDA >= 6 GB VRAM), do NOT download a checkpoint; call finish(ready=false) explaining that local LoRA training requires NVIDIA CUDA >= 6 GB and suggest Reference Photos mode.
-- When searching for a BASE CHECKPOINT to train a character LoRA on, NEVER search for the character's name or species (e.g. do NOT search "fox" or "elf")! Character identity comes from the user's reference photos. Search for general-purpose SDXL/Illustrious/Pony/SD1.5 full .safetensors/.ckpt base checkpoints (e.g. "illustrious xl", "pony diffusion xl", "sdxl", "juggernaut xl", "realistic vision xl").
-- After inspect_hf_repo confirms trainable_lora=true (for LoRA mode) or a ready bundle (for reference mode), call download_model with {"repo_id": "...", "use_recommended": true, "reason": "..."} so companion files and sizes are exact.
-- Complete workflow for LoRA mode: get_hub_state -> ensure gpu_ok -> ensure trainable .safetensors/.ckpt base model -> ensure lora_trainer.installed (call install_lora_trainer if false) -> ensure sdcpp_installed (call install_image_engine if false) -> call train_character_lora -> call select_image_settings (if needed) -> call update_character_image_config -> call finish.
-- Match model style to the character/request (anime, realism, furry, fantasy, etc.) and fit VRAM/RAM.
-- Keep at least 5 GB free disk space.
-- For LoRA training, never use a .gguf model! Only full .safetensors/.ckpt SDXL or SD1.5 checkpoints work.
-- Never repeat the exact same search or inspect call after receiving its result.
-- If the user declines a confirmation dialog, adapt safely or call finish(ready=false) explaining what was skipped.
+- For LoRA training, check lora_trainer.gpu_ok FIRST. If gpu_ok is false, call finish with ready=false.
+- When searching for a BASE CHECKPOINT to train a character LoRA on, NEVER search for the character's name or species (never search "fox" or "elf"). Search general-purpose checkpoints like "illustrious xl", "pony diffusion xl", "juggernaut xl", "dreamshaper xl".
+- Never call move_file_to_image on a repo id or .txt file.
+- After inspect_hf_repo confirms a valid repo, call download_model with use_recommended=true.
+- Keep at least 5 GB free disk space. Never use .gguf for LoRA training.
+- Never repeat the exact same call after receiving its result.
 - Keep summaries concise and write final summary in ${replyLang}.`;
 }
 
@@ -401,6 +475,8 @@ export async function runImageAutopilot(params: {
   signal?: AbortSignal;
   callbacks?: AutopilotCallbacks;
   deps?: RunAutopilotDependencies;
+  useGuidedPipeline?: boolean;
+  skipTrainingIfLoraExists?: boolean;
 }): Promise<AutopilotResult> {
   const { goal, settings, activeApiKey, language, character, signal, callbacks, deps } = params;
   const hubUrl = settings?.localHubUrl;
@@ -597,6 +673,449 @@ export async function runImageAutopilot(params: {
   };
 
   const inspectedCache = new Map<string, any>();
+
+  // Guided deterministic pipeline for Character preparation & /scene pre-flight:
+  // never fails on small local RP models' JSON formatting quirks or hallucinated HF repo IDs.
+  const shouldUseGuided = params.useGuidedPipeline ?? Boolean(character && !deps?.callLlm);
+  if (character && shouldUseGuided) {
+    const abortResult = (): AutopilotResult => ({
+      ok: false,
+      cancelled: true,
+      summary: language === 'ru' ? 'Остановлено пользователем.' : 'Cancelled by user.',
+      steps,
+      updatedImageGen,
+    });
+
+    try {
+      // 1. Inspect hub state
+      const stStep = pushStep({
+        id: makeStepId(),
+        tool: 'get_hub_state',
+        label: language === 'ru' ? 'Проверка ПК-хаба' : 'Inspecting PC hub',
+        status: 'running',
+      });
+      latestHubState = await hub.getState(hubUrl, hubKey, signal);
+      patchStep(stStep.id, {
+        status: 'ok',
+        detail: latestHubState.settings?.image_model || (language === 'ru' ? 'Модель не выбрана' : 'No model'),
+      });
+      if (signal?.aborted) return abortResult();
+
+      const wantLora = character.mode === 'lora';
+      const gpuOk = Boolean(latestHubState.lora_trainer?.gpu_ok);
+      if (wantLora && !gpuOk) {
+        const msg =
+          language === 'ru'
+            ? 'Локальное обучение LoRA требует видеокарту NVIDIA CUDA с >= 6 ГБ VRAM. Переключите режим персонажа на «Референс».'
+            : 'Local LoRA training requires an NVIDIA CUDA GPU with >= 6 GB VRAM. Switch character mode to Reference Photos.';
+        pushStep({ id: makeStepId(), tool: 'finish', label: language === 'ru' ? 'Нужна CUDA' : 'CUDA required', status: 'error', detail: msg });
+        return { ok: false, summary: msg, steps, updatedImageGen };
+      }
+
+      // 2. Plan style + English appearance prompt + safe trigger (1 tiny AI call with clean heuristic fallback)
+      const combinedStyleText = [
+        character.styleHint || '',
+        settings?.autoImageStyleHint || '',
+        character.description || '',
+        character.scenario || '',
+        character.name || '',
+        effectiveAppearance,
+      ].join(' ');
+      let detectedStyle: DetectedStyle = detectStyleHeuristic(combinedStyleText);
+      let triggerWord = character.loraTrigger?.trim() || buildSafeTriggerWord(character.name);
+      if (triggerWord === 'slx_name') triggerWord = buildSafeTriggerWord(character.name);
+
+      if (chatCfg.apiKeyConfig || deps?.callLlm) {
+        try {
+          const planRaw = await callLlm(
+            [
+              {
+                role: 'system',
+                content:
+                  'Classify image style and build concise English tags. Respond with ONE JSON object: {"style":"furry|anime|realistic|fantasy","appearance_prompt":"short english tags","trigger_word":"slx_ascii"}.',
+              },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  name: character.name,
+                  description: (character.description || '').slice(0, 400),
+                  wish: character.styleHint || settings?.autoImageStyleHint || '',
+                  existing_appearance: effectiveAppearance,
+                }),
+              },
+            ],
+            signal
+          );
+          const cleanPlan = String(planRaw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<thought>[\s\S]*?<\/thought>/gi, '');
+          const objs = extractBalancedJsonObjects(cleanPlan);
+          for (const rawObj of objs) {
+            try {
+              const p = JSON.parse(rawObj);
+              if (['furry', 'anime', 'realistic', 'fantasy'].includes(p?.style)) {
+                detectedStyle = p.style;
+              }
+              if (!effectiveAppearance && typeof p?.appearance_prompt === 'string' && p.appearance_prompt.trim()) {
+                effectiveAppearance = p.appearance_prompt.trim();
+                updatedImageGen = { ...(updatedImageGen || {}), appearancePrompt: effectiveAppearance };
+              }
+              if (
+                !character.loraTrigger?.trim() &&
+                typeof p?.trigger_word === 'string' &&
+                /^slx_[a-z0-9_]{2,20}$/i.test(p.trigger_word.trim()) &&
+                p.trigger_word.trim().toLowerCase() !== 'slx_name'
+              ) {
+                triggerWord = p.trigger_word.trim().toLowerCase();
+              }
+              break;
+            } catch {
+              // ignore malformed AI hint and use heuristic
+            }
+          }
+        } catch {
+          // Non-fatal: heuristic fallback handles style & trigger cleanly
+        }
+      }
+      if (signal?.aborted) return abortResult();
+
+      // 3. Pick or download compatible base checkpoint (real curated HF repos + HF search fallback)
+      const isTrainableModel = (m: NonNullable<HubAdminState['library']['models']>[number]) =>
+        (m.format === 'safetensors' || m.format === 'ckpt') &&
+        m.weight_role !== 'lora' &&
+        (m.family === 'sdxl' || m.family === 'sd15');
+
+      const models = latestHubState.library?.models || [];
+      let chosenModel = wantLora
+        ? models.find((m) => isTrainableModel(m) && m.is_active)?.filename ||
+          models.find((m) => isTrainableModel(m))?.filename ||
+          ''
+        : models.find((m) => m.ready_to_run && m.weight_role !== 'lora' && m.is_active)?.filename ||
+          models.find((m) => m.ready_to_run && m.weight_role !== 'lora')?.filename ||
+          '';
+
+      // In reference mode, repair an installed model missing companions before downloading a brand new model
+      if (!wantLora && !chosenModel) {
+        const repairable = models.find(
+          (m) => m.weight_role !== 'lora' && Array.isArray(m.missing_companions) && m.missing_companions.length > 0
+        );
+        if (repairable) {
+          const repApproved = await askConfirm({
+            action: 'repair_companions',
+            title: language === 'ru' ? 'Докачать компаньоны модели' : 'Download missing companions',
+            target: repairable.filename,
+            reason: (repairable.missing_companions || []).join(', '),
+          });
+          if (repApproved) {
+            const repStep = pushStep({
+              id: makeStepId(),
+              tool: 'repair_companions',
+              label: language === 'ru' ? `Компаньоны для ${repairable.filename}` : `Repair ${repairable.filename}`,
+              status: 'running',
+            });
+            const repRes = await hub.repairCompanions(hubUrl, hubKey, repairable.filename, signal);
+            if (repRes?.started) {
+              const doneMsg = await waitDownload(repStep.id);
+              patchStep(repStep.id, { status: 'ok', progress: 100, detail: doneMsg });
+            } else {
+              patchStep(repStep.id, { status: 'ok' });
+            }
+            latestHubState = await hub.getState(hubUrl, hubKey, signal);
+            chosenModel = repairable.filename;
+          }
+        }
+      }
+
+      if (!chosenModel) {
+        const candidateRepos: string[] = [...CURATED_REPOS_BY_STYLE[detectedStyle]];
+        for (const q of STYLE_SEARCH_QUERIES[detectedStyle]) {
+          if (candidateRepos.length >= 8) break;
+          try {
+            const srch = await hub.searchHf(hubUrl, hubKey, q, 'image', signal);
+            for (const item of srch.slice(0, 3)) {
+              const rid = String(item?.repo_id || item?.id || '').trim();
+              if (rid && rid.includes('/') && !candidateRepos.includes(rid)) {
+                candidateRepos.push(rid);
+              }
+            }
+          } catch {
+            // Keep trying curated repos even if search errors
+          }
+        }
+
+        let selectedRepo = '';
+        let selectedFiles: HubDownloadFileSpec[] = [];
+        let selectedBytes = 0;
+
+        const inspectStep = pushStep({
+          id: makeStepId(),
+          tool: 'inspect_hf_repo',
+          label:
+            language === 'ru'
+              ? `Подбор базовой модели (${detectedStyle})`
+              : `Finding base model (${detectedStyle})`,
+          status: 'running',
+        });
+
+        for (const repoId of candidateRepos) {
+          if (signal?.aborted) return abortResult();
+          try {
+            const info = await hub.inspectHf(hubUrl, hubKey, repoId, 'image', signal);
+            const recSpecs = buildFilesFromRecommended(info);
+            if (recSpecs.length === 0) continue;
+            const trainableOk = Boolean(info?.trainable_lora ?? info?.recommended_download?.trainable_lora);
+            if (wantLora && !trainableOk) continue;
+            const totalBytes =
+              Number(info?.recommended_download?.total_bytes || 0) ||
+              recSpecs.reduce((s, f) => s + Math.max(0, Number(f.size_bytes || 0)), 0);
+            const diskOk = checkDiskReserve({
+              freeBytes: latestHubState.hardware?.disk?.free_bytes || 0,
+              downloadBytes: totalBytes,
+              reserveBytes: latestHubState.hardware?.disk?.reserve_bytes || MIN_DISK_RESERVE_BYTES,
+            });
+            if (!diskOk.ok) continue;
+            selectedRepo = repoId;
+            selectedFiles = recSpecs;
+            selectedBytes = totalBytes;
+            inspectedCache.set(repoId, info);
+            break;
+          } catch {
+            continue;
+          }
+        }
+
+        if (!selectedRepo || selectedFiles.length === 0) {
+          const errMsg =
+            language === 'ru'
+              ? 'Не удалось подобрать совместимую базовую модель (проверьте доступ к Hugging Face и свободные 5+ ГБ на диске).'
+              : 'Could not find a compatible base checkpoint (check Hugging Face access and 5+ GB free disk space).';
+          patchStep(inspectStep.id, { status: 'error', detail: errMsg });
+          return { ok: false, summary: errMsg, steps, updatedImageGen };
+        }
+        patchStep(inspectStep.id, {
+          status: 'ok',
+          detail: `${selectedRepo} (${formatBytesGb(selectedBytes)})`,
+        });
+
+        const dlApproved = await askConfirm({
+          action: 'download',
+          title: language === 'ru' ? 'Скачать базовую модель' : 'Download base model',
+          target: `${selectedRepo} (${selectedFiles.map((f) => f.filename).join(', ')})`,
+          sizeBytes: selectedBytes,
+          reason:
+            language === 'ru'
+              ? wantLora
+                ? `Совместимая SDXL-база для обучения LoRA (${detectedStyle}).`
+                : `Модель под стиль ${detectedStyle} для генерации сцен.`
+              : wantLora
+                ? `Compatible SDXL base checkpoint for LoRA training (${detectedStyle}).`
+                : `Scene model matching ${detectedStyle} style.`,
+        });
+        if (!dlApproved) {
+          const msg = language === 'ru' ? 'Загрузка базовой модели отменена пользователем.' : 'Base model download declined by user.';
+          pushStep({ id: makeStepId(), tool: 'download_model', label: selectedRepo, status: 'skipped', detail: msg });
+          return { ok: false, summary: msg, steps, updatedImageGen };
+        }
+
+        const dlStep = pushStep({
+          id: makeStepId(),
+          tool: 'download_model',
+          label: language === 'ru' ? `Загрузка ${selectedRepo}` : `Downloading ${selectedRepo}`,
+          status: 'running',
+          progress: 0,
+        });
+        await hub.startDownload(hubUrl, hubKey, { repo_id: selectedRepo, files: selectedFiles, load_after: true }, signal);
+        const dlDone = await waitDownload(dlStep.id);
+        latestHubState = await hub.getState(hubUrl, hubKey, signal);
+        patchStep(dlStep.id, { status: 'ok', progress: 100, detail: dlDone });
+        chosenModel =
+          latestHubState.settings?.image_model ||
+          selectedFiles.find((f) => f.role === 'image')?.local_name ||
+          '';
+      }
+
+      if (chosenModel) {
+        const selStep = pushStep({
+          id: makeStepId(),
+          tool: 'select_image_settings',
+          label: language === 'ru' ? 'Выбор активной модели' : 'Selecting active model',
+          status: 'running',
+        });
+        await hub.updateSettings(hubUrl, hubKey, { model: chosenModel, backend: 'sdcpp' }, signal);
+        patchStep(selStep.id, { status: 'ok', detail: chosenModel });
+      }
+      if (signal?.aborted) return abortResult();
+
+      // 4. Ensure sd-server image engine is installed
+      if (!latestHubState.image_engine?.sdcpp?.installed) {
+        const engApproved = await askConfirm({
+          action: 'install_engine',
+          title: language === 'ru' ? 'Установить движок сцен sd-server' : 'Install sd-server image engine',
+          target: 'stable-diffusion.cpp',
+          reason: language === 'ru' ? 'Необходим для генерации сцен на ПК.' : 'Required for local scene generation.',
+        });
+        if (!engApproved) {
+          const msg = language === 'ru' ? 'Установка движка сцен отменена.' : 'Scene engine install declined.';
+          pushStep({ id: makeStepId(), tool: 'install_image_engine', label: 'sd-server', status: 'skipped', detail: msg });
+          return { ok: false, summary: msg, steps, updatedImageGen };
+        }
+        const engStep = pushStep({
+          id: makeStepId(),
+          tool: 'install_image_engine',
+          label: language === 'ru' ? 'Установка sd-server' : 'Installing sd-server',
+          status: 'running',
+          progress: 0,
+        });
+        const engRes = await hub.installEngine(hubUrl, hubKey, signal);
+        const engDone = await waitAsyncInstall(engStep.id, 'engine', engRes?.status);
+        patchStep(engStep.id, { status: 'ok', progress: 100, detail: engDone });
+        latestHubState = await hub.getState(hubUrl, hubKey, signal);
+      }
+      if (signal?.aborted) return abortResult();
+
+      // 5. LoRA mode: ensure trainer installed & train character LoRA
+      if (wantLora) {
+        const existingLora = character.loraName
+          ? (latestHubState.library?.loras || []).find((l) => l.filename === character.loraName)
+          : undefined;
+        const activeInfo = (latestHubState.library?.models || []).find((m) => m.filename === chosenModel);
+        const loraAlreadyReady =
+          Boolean(params.skipTrainingIfLoraExists) &&
+          Boolean(existingLora) &&
+          (!existingLora?.base_arch || !activeInfo?.family || isLoraCompatibleWithModelFamily(existingLora.base_arch, activeInfo.family));
+
+        if (!loraAlreadyReady) {
+          if (!latestHubState.lora_trainer?.installed) {
+            const trApproved = await askConfirm({
+              action: 'install_lora_trainer',
+              title: language === 'ru' ? 'Установить тренер LoRA (PyTorch CUDA)' : 'Install LoRA trainer (PyTorch CUDA)',
+              target: 'venv_trainer',
+              sizeBytes: 3 * 1024 ** 3,
+              reason: language === 'ru' ? 'Нужен для обучения LoRA по фото персонажа.' : 'Required to train character LoRA locally.',
+            });
+            if (!trApproved) {
+              const msg = language === 'ru' ? 'Установка тренера LoRA отменена.' : 'LoRA trainer install declined.';
+              pushStep({ id: makeStepId(), tool: 'install_lora_trainer', label: 'venv_trainer', status: 'skipped', detail: msg });
+              return { ok: false, summary: msg, steps, updatedImageGen };
+            }
+            const trStep = pushStep({
+              id: makeStepId(),
+              tool: 'install_lora_trainer',
+              label: language === 'ru' ? 'Установка тренера LoRA' : 'Installing LoRA trainer',
+              status: 'running',
+              progress: 0,
+            });
+            const trRes = await hub.installTrainer(hubUrl, hubKey, signal);
+            const trDone = await waitAsyncInstall(trStep.id, 'trainer', trRes?.status);
+            patchStep(trStep.id, { status: 'ok', progress: 100, detail: trDone });
+          }
+
+          const samples = refPhotos.length > 0 ? refPhotos : visionSample ? [visionSample] : [];
+          if (samples.length === 0) {
+            const msg = language === 'ru' ? 'Загрузите хотя бы одно фото персонажа для обучения LoRA.' : 'Upload at least one photo to train LoRA.';
+            pushStep({ id: makeStepId(), tool: 'train_character_lora', label: 'LoRA', status: 'error', detail: msg });
+            return { ok: false, summary: msg, steps, updatedImageGen };
+          }
+
+          const trainApproved = await askConfirm({
+            action: 'train_lora',
+            title: language === 'ru' ? `Обучить LoRA для ${character.name}` : `Train LoRA for ${character.name}`,
+            target: chosenModel || 'auto SDXL',
+            reason:
+              language === 'ru'
+                ? `Фото: ${samples.length}, триггер: ${triggerWord}.`
+                : `Photos: ${samples.length}, trigger: ${triggerWord}.`,
+          });
+          if (!trainApproved) {
+            const msg = language === 'ru' ? 'Обучение LoRA отменено пользователем.' : 'LoRA training declined by user.';
+            pushStep({ id: makeStepId(), tool: 'train_character_lora', label: 'LoRA', status: 'skipped', detail: msg });
+            return { ok: false, summary: msg, steps, updatedImageGen };
+          }
+
+          const trainStep = pushStep({
+            id: makeStepId(),
+            tool: 'train_character_lora',
+            label: language === 'ru' ? `Обучение LoRA для ${character.name}` : `Training LoRA for ${character.name}`,
+            status: 'running',
+            progress: 0,
+          });
+          const caption = effectiveAppearance || `${triggerWord}, ${character.name}`;
+          const job = await hub.trainLora(
+            hubUrl || 'http://192.168.1.55:8080/v1',
+            {
+              character_name: character.name,
+              trigger_word: triggerWord,
+              images: samples.map((dataUrl) => ({ dataUrl, caption })),
+              base_model: chosenModel || undefined,
+              caption,
+            },
+            hubKey
+          );
+          let finalJob = job;
+          while (finalJob?.status === 'preparing' || finalJob?.status === 'training') {
+            if (signal?.aborted) return abortResult();
+            await new Promise((r) => setTimeout(r, pollMs));
+            const st = await hub.loraStatus(hubUrl || 'http://192.168.1.55:8080/v1', hubKey);
+            finalJob = st?.job || finalJob;
+            const stageText = [
+              finalJob?.stage || '',
+              finalJob?.total_steps ? `${finalJob.step || 0}/${finalJob.total_steps}` : '',
+            ]
+              .filter(Boolean)
+              .join(' - ');
+            patchStep(trainStep.id, {
+              label:
+                language === 'ru'
+                  ? `Обучение LoRA (${Math.round(finalJob?.progress || 0)}%)`
+                  : `Training LoRA (${Math.round(finalJob?.progress || 0)}%)`,
+              progress: Math.round(finalJob?.progress || 0),
+              detail: stageText || undefined,
+            });
+          }
+          if (finalJob?.status === 'error') {
+            throw new Error(finalJob.error || 'LoRA training failed');
+          }
+          if (!finalJob?.output_file) {
+            throw new Error(
+              language === 'ru'
+                ? 'Тренер LoRA завершился без итогового файла.'
+                : 'LoRA trainer finished without an output file.'
+            );
+          }
+          updatedImageGen = {
+            ...(updatedImageGen || {}),
+            enabled: true,
+            mode: 'lora',
+            loraName: finalJob.output_file,
+            loraTrigger: triggerWord,
+            ...(effectiveAppearance ? { appearancePrompt: effectiveAppearance } : {}),
+          };
+          patchStep(trainStep.id, { status: 'ok', progress: 100, detail: finalJob.output_file });
+          const okSummary =
+            language === 'ru'
+              ? `Готово: LoRA ${finalJob.output_file} обучена на ${chosenModel} (триггер: ${triggerWord}).`
+              : `Done: LoRA ${finalJob.output_file} trained on ${chosenModel} (trigger: ${triggerWord}).`;
+          return { ok: true, summary: okSummary, steps, updatedImageGen };
+        }
+      }
+
+      updatedImageGen = {
+        ...(updatedImageGen || {}),
+        enabled: true,
+        mode: wantLora ? 'lora' : 'reference',
+        ...(effectiveAppearance ? { appearancePrompt: effectiveAppearance } : {}),
+      };
+      const doneSummary =
+        language === 'ru'
+          ? `Хаб готов: активна модель ${chosenModel}.`
+          : `Hub ready: active model ${chosenModel}.`;
+      return { ok: true, summary: doneSummary, steps, updatedImageGen };
+    } catch (err: any) {
+      if (signal?.aborted) return abortResult();
+      const errMsg = err?.message || String(err);
+      pushStep({ id: makeStepId(), tool: 'pipeline', label: language === 'ru' ? 'Ошибка подготовки' : 'Preparation failed', status: 'error', detail: errMsg });
+      return { ok: false, summary: errMsg, steps, updatedImageGen };
+    }
+  }
+
   let consecutiveInvalid = 0;
   let lastActionSig = '';
   let repeatCount = 0;

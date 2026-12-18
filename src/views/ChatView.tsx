@@ -1256,6 +1256,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               settings: effSettings,
               activeApiKey,
               language,
+              skipTrainingIfLoraExists: true,
               character: primaryChar
                 ? {
                     name: primaryChar.name,
