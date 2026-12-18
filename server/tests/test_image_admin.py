@@ -166,6 +166,31 @@ class RemoteImageAdminTests(unittest.TestCase):
         self.assertEqual(cfg["image_height"], 1216)
         self.assertEqual(cfg["image_sampler"], "dpm++2m")
 
+    def test_sampler_normalization_and_validation(self):
+        from hub.image_engine import normalize_sd_sampler
+
+        self.assertEqual(normalize_sd_sampler("DPM++ 2M Karras"), "dpm++2m")
+        self.assertEqual(normalize_sd_sampler("dpmpp_2m"), "dpm++2m")
+        self.assertEqual(normalize_sd_sampler("euler_ancestral"), "euler_a")
+        self.assertEqual(normalize_sd_sampler("ddim"), "ddim_trailing")
+        self.assertEqual(normalize_sd_sampler("auto"), "")
+        self.assertEqual(normalize_sd_sampler("totally_fake_sampler"), "")
+
+        res_ok = self.remote.post(
+            "/v1/images/select",
+            headers={"X-Silklora-Key": self.key},
+            json={"image_sampler": "DPM++ 2M Karras"},
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(res_ok.json()["image_sampler"], "dpm++2m")
+
+        res_bad = self.remote.post(
+            "/v1/images/select",
+            headers={"X-Silklora-Key": self.key},
+            json={"image_sampler": "totally_fake_sampler"},
+        )
+        self.assertEqual(res_bad.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

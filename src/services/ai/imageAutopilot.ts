@@ -417,7 +417,7 @@ Available tools (pass their parameters inside "args"):
 3. inspect_hf_repo — args: repo_id, kind ("image" | "lora" | "image_aux").
 4. download_model — args: repo_id, use_recommended (true), reason (optional files array).
 5. repair_companions — args: model, reason.
-6. select_image_settings — args: model, backend, image_quality, image_steps, image_cfg, image_width, image_height, image_sampler.
+6. select_image_settings — args: model, backend, image_quality, image_steps, image_cfg, image_width, image_height, image_sampler (only: "euler", "euler_a", "dpm++2m", "dpm++2mv2", "dpm++2s_a", "heun", "dpm2", "lcm", "ddim_trailing", "tcd", or "").
 7. install_image_engine — args: reason.
 8. install_lora_trainer — args: reason.
 9. train_character_lora — args: base_model, trigger_word, appearance_prompt, steps, reason.

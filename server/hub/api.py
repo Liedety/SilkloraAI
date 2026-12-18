@@ -26,7 +26,7 @@ from .coordinator import coordinator
 from .downloads import downloads
 from .engine import GenerationJob, engine, engine_info
 from .hardware import analyze_hardware, build_profile
-from .image_engine import image_engine
+from .image_engine import VALID_SD_SAMPLERS, image_engine, normalize_sd_sampler
 from .log import logger
 from .lora_trainer import lora_trainer
 from .network import local_adapters
@@ -769,6 +769,17 @@ def create_app() -> FastAPI:
                 val = str(data[key] or "").strip()
                 if key in ("image_vae", "image_clip_l", "image_clip_g", "image_t5xxl", "image_llm_encoder"):
                     patch[key] = Path(val).name if val else ""
+                elif key == "image_sampler":
+                    if not val or val.lower() == "auto":
+                        patch[key] = ""
+                    else:
+                        norm = normalize_sd_sampler(val)
+                        if not norm:
+                            raise HTTPException(
+                                400,
+                                f"Unsupported image_sampler '{val}'. Allowed: {', '.join(VALID_SD_SAMPLERS)}",
+                            )
+                        patch[key] = norm
                 else:
                     patch[key] = val
         if "image_steps" in data:
@@ -1301,7 +1312,20 @@ def create_app() -> FastAPI:
             clean["image_model"] = Path(str(data["image_model"])).name if data["image_model"] else ""
         for k in ("image_vae", "image_clip_l", "image_clip_g", "image_t5xxl", "image_llm_encoder", "image_sampler", "image_low_vram", "comfyui_url", "a1111_url"):
             if k in data:
-                clean[k] = str(data[k] or "").strip()
+                val = str(data[k] or "").strip()
+                if k == "image_sampler":
+                    if not val or val.lower() == "auto":
+                        clean[k] = ""
+                    else:
+                        norm = normalize_sd_sampler(val)
+                        if not norm:
+                            raise HTTPException(
+                                400,
+                                f"Unsupported image_sampler '{val}'. Allowed: {', '.join(VALID_SD_SAMPLERS)}",
+                            )
+                        clean[k] = norm
+                else:
+                    clean[k] = val
         if "image_steps" in data:
             val = int(data["image_steps"] or 0)
             clean["image_steps"] = 0 if val <= 0 else max(4, min(60, val))
