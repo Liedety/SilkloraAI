@@ -251,3 +251,159 @@ test('runImageAutopilot executes mocked tool loop with guardrail confirmation an
   assert.equal(savedSettings.image_quality, 'quality');
   assert.equal(res.updatedImageGen?.appearancePrompt, '1girl, silver hair, red eyes, anime style');
 });
+
+test('parseAutopilotAction extracts balanced JSON from prose, aliases, and unclosed think tags', () => {
+  assert.deepEqual(
+    parseAutopilotAction('I will check first {"note": "x"} then {"name": "search_hf_models", "arguments": {"query": "illustrious xl"}}'),
+    { tool: 'search_hf_models', args: { query: 'illustrious xl' } }
+  );
+  assert.deepEqual(
+    parseAutopilotAction('<think>Need to finish\n{"action": "finish", "params": {"ready": true, "summary": "ok"}}'),
+    { tool: 'finish', args: { ready: true, summary: 'ok' } }
+  );
+  assert.equal(parseAutopilotAction('<think>truncated before any json'), null);
+});
+
+test('runImageAutopilot stops cleanly after repeated invalid replies and logs parse_error steps', async () => {
+  let calls = 0;
+  const res = await runImageAutopilot({
+    goal: 'Train LoRA',
+    language: 'ru',
+    settings: {
+      id: 'default',
+      language: 'ru',
+      textModel: 'test',
+      visionModel: 'test',
+      textStyleId: 'immersive',
+      theme: {} as any,
+      contextWindowSize: 20,
+      localHubUrl: 'http://127.0.0.1:8080/v1',
+      autoImageManager: true,
+      autoImageConfirmActions: false,
+    },
+    deps: {
+      pollIntervalMs: 1,
+      callLlm: async () => {
+        calls++;
+        return 'Sure! Let me think about fox models...';
+      },
+      hub: {
+        getState: async () => sampleHubState(),
+        searchHf: async () => [],
+        inspectHf: async () => ({}),
+        startDownload: async () => ({ ok: true, files: [] }),
+        cancelDownload: async () => {},
+        repairCompanions: async () => ({}),
+        updateSettings: async (_u, _k, patch) => patch,
+        installEngine: async () => ({}),
+        installTrainer: async () => ({}),
+        moveToLora: async () => ({}),
+        moveToImage: async () => ({}),
+        deleteFile: async () => ({}),
+        trainLora: async () => ({ status: 'done' }),
+        loraStatus: async () => ({ job: { status: 'done' } }),
+      },
+    },
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(calls, 3);
+  assert.equal(res.steps.filter((s) => s.tool === 'parse_error').length, 3);
+  assert.match(res.summary, /JSON/);
+});
+
+test('runImageAutopilot resolves use_recommended bundle and awaits async trainer install', async () => {
+  let downloadedFiles: any[] = [];
+  let trainerPolls = 0;
+  let step = 0;
+  const replies = [
+    JSON.stringify({ tool: 'get_hub_state', args: {} }),
+    JSON.stringify({ tool: 'inspect_hf_repo', args: { repo_id: 'org/illustrious-xl', kind: 'image' } }),
+    JSON.stringify({ tool: 'download_model', args: { repo_id: 'org/illustrious-xl', use_recommended: true } }),
+    JSON.stringify({ tool: 'install_lora_trainer', args: { reason: 'needed for LoRA' } }),
+    JSON.stringify({ tool: 'finish', args: { ready: true, summary: 'Ready for training.' } }),
+  ];
+
+  const res = await runImageAutopilot({
+    goal: 'Prepare LoRA training',
+    language: 'en',
+    settings: {
+      id: 'default',
+      language: 'en',
+      textModel: 'test',
+      visionModel: 'test',
+      textStyleId: 'immersive',
+      theme: {} as any,
+      contextWindowSize: 20,
+      localHubUrl: 'http://127.0.0.1:8080/v1',
+      autoImageManager: true,
+      autoImageConfirmActions: false,
+    },
+    deps: {
+      pollIntervalMs: 1,
+      callLlm: async () => replies[step++] || JSON.stringify({ tool: 'finish', args: { ready: true, summary: 'done' } }),
+      hub: {
+        getState: async () => {
+          trainerPolls++;
+          return sampleHubState({
+            lora_trainer: {
+              installed: trainerPolls >= 4,
+              gpu_ok: true,
+              vram_gb: 8,
+              install:
+                trainerPolls === 3
+                  ? { status: 'installing', progress: 50, message: 'Installing torch' }
+                  : { status: 'done', progress: 100, message: 'Ready' },
+              job: { status: 'idle' },
+            },
+          });
+        },
+        searchHf: async () => [],
+        inspectHf: async () => ({
+          family: 'sdxl',
+          trainable_lora: true,
+          supports_refs: false,
+          recommended_download: {
+            file: {
+              filename: 'illustrious.safetensors',
+              local_name: 'org_illustrious.safetensors',
+              role: 'image',
+              size_bytes: 2 * 1024 ** 3,
+            },
+            companions: [
+              {
+                filename: 'vae.safetensors',
+                local_name: 'sdxl_vae.safetensors',
+                role: 'vae',
+                aux_role: 'vae',
+                size_bytes: 300 * 1024 ** 2,
+              },
+            ],
+            total_bytes: 2 * 1024 ** 3 + 300 * 1024 ** 2,
+          },
+          files: [],
+        }),
+        startDownload: async (_u, _k, payload) => {
+          downloadedFiles = payload.files;
+          return { ok: true, files: payload.files.map((f) => f.filename) };
+        },
+        cancelDownload: async () => {},
+        repairCompanions: async () => ({}),
+        updateSettings: async (_u, _k, patch) => patch,
+        installEngine: async () => ({ status: 'done' }),
+        installTrainer: async () => ({ status: 'creating_venv' }),
+        moveToLora: async () => ({}),
+        moveToImage: async () => ({}),
+        deleteFile: async () => ({}),
+        trainLora: async () => ({ status: 'done' }),
+        loraStatus: async () => ({ job: { status: 'done' } }),
+      },
+    },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(downloadedFiles.length, 2);
+  assert.equal(downloadedFiles[0].local_name, 'org_illustrious.safetensors');
+  assert.equal(downloadedFiles[1].aux_role, 'vae');
+  assert.ok(trainerPolls >= 3);
+});

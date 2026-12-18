@@ -22,7 +22,10 @@ import { describeCharacterPhotoWithVision } from './vision.ts';
 
 export const HEAVY_DOWNLOAD_BYTES_THRESHOLD = 1024 * 1024 * 1024; // 1 GB
 export const MIN_DISK_RESERVE_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
-const MAX_AGENT_STEPS = 16;
+const MAX_AGENT_STEPS = 24;
+const MAX_CONSECUTIVE_INVALID = 3;
+const MAX_HISTORY_MESSAGES = 14;
+const INSTALL_POLL_TIMEOUT_MS = 15 * 60 * 1000;
 
 export interface AutopilotStepEntry {
   id: string;
@@ -77,27 +80,136 @@ export function formatBytesGb(bytes?: number): string {
   return `${b} B`;
 }
 
-/** Extracts a JSON tool-call object even if wrapped in thought blocks or markdown fences. */
+function extractBalancedJsonObjects(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start !== -1) {
+          out.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeParsedAction(parsed: unknown): AutopilotToolCall | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, any>;
+  const rawTool =
+    typeof obj.tool === 'string'
+      ? obj.tool
+      : typeof obj.name === 'string'
+        ? obj.name
+        : typeof obj.action === 'string'
+          ? obj.action
+          : typeof obj.function === 'string'
+            ? obj.function
+            : '';
+  const tool = rawTool.trim();
+  if (!tool) return null;
+  const candidateArgs = obj.args ?? obj.arguments ?? obj.params ?? obj.parameters;
+  let args: Record<string, any> = {};
+  if (candidateArgs && typeof candidateArgs === 'object' && !Array.isArray(candidateArgs)) {
+    args = candidateArgs;
+  } else if (typeof candidateArgs === 'string') {
+    try {
+      const inner = JSON.parse(candidateArgs);
+      if (inner && typeof inner === 'object' && !Array.isArray(inner)) args = inner;
+    } catch {
+      args = {};
+    }
+  }
+  return { tool, args };
+}
+
+/** Extracts a JSON tool-call object even if wrapped in thought blocks, markdown fences, or prose. */
 export function parseAutopilotAction(rawText: string): AutopilotToolCall | null {
   let clean = String(rawText || '').trim();
   if (!clean) return null;
   clean = clean.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
   clean = clean.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const fence = clean.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (fence) clean = fence[1].trim();
-  const start = clean.indexOf('{');
-  const end = clean.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(clean.slice(start, end + 1));
-    if (!parsed || typeof parsed !== 'object') return null;
-    const tool = typeof parsed.tool === 'string' ? parsed.tool.trim() : '';
-    if (!tool) return null;
-    const args = parsed.args && typeof parsed.args === 'object' ? parsed.args : {};
-    return { tool, args };
-  } catch {
-    return null;
+  clean = clean.replace(/<\/?(?:think|thought)>/gi, '').trim();
+
+  const candidates: string[] = [];
+  const fenceMatches = clean.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi);
+  for (const m of fenceMatches) {
+    if (m[1]) candidates.push(m[1].trim());
   }
+  candidates.push(clean);
+
+  for (const block of candidates) {
+    for (const jsonText of extractBalancedJsonObjects(block)) {
+      try {
+        const parsed = JSON.parse(jsonText);
+        const normalized = normalizeParsedAction(parsed);
+        if (normalized) return normalized;
+      } catch {
+        // try next balanced JSON block
+      }
+    }
+  }
+  return null;
+}
+
+function buildFilesFromRecommended(info: any): HubDownloadFileSpec[] {
+  const rec = info?.recommended_download;
+  if (!rec || !rec.file || !rec.file.filename) return [];
+  const specs: HubDownloadFileSpec[] = [
+    {
+      filename: String(rec.file.filename),
+      role: (rec.file.role || 'image') as HubDownloadFileSpec['role'],
+      ...(rec.file.local_name ? { local_name: String(rec.file.local_name) } : {}),
+      ...(rec.file.size_bytes ? { size_bytes: Number(rec.file.size_bytes) } : {}),
+      ...(typeof info?.supports_refs === 'boolean' ? { supports_refs: info.supports_refs } : {}),
+      ...(info?.family ? { family: String(info.family) } : {}),
+    },
+  ];
+  if (Array.isArray(rec.companions)) {
+    for (const c of rec.companions) {
+      if (!c || !c.filename) continue;
+      specs.push({
+        filename: String(c.filename),
+        role: (c.role || c.aux_role || 'image_aux') as HubDownloadFileSpec['role'],
+        ...(c.repo_id ? { repo_id: String(c.repo_id) } : {}),
+        ...(c.url ? { url: String(c.url) } : {}),
+        ...(c.local_name ? { local_name: String(c.local_name) } : {}),
+        ...(c.aux_role ? { aux_role: String(c.aux_role) } : {}),
+        ...(c.size_bytes ? { size_bytes: Number(c.size_bytes) } : {}),
+      });
+    }
+  }
+  return specs;
+}
+
+function trimHistory(messages: Array<{ role: string; content: string }>): Array<{ role: string; content: string }> {
+  if (messages.length <= MAX_HISTORY_MESSAGES + 2) return messages;
+  return [messages[0], messages[1], ...messages.slice(-MAX_HISTORY_MESSAGES)];
 }
 
 export function shouldConfirmAutopilotAction(params: {
@@ -225,13 +337,13 @@ You MUST respond with EXACTLY ONE valid JSON object per turn (no prose outside J
 
 Available tools:
 1. get_hub_state {} -> inspect GPU, VRAM, RAM, free disk (keep >= 5 GB reserve), engines, installed models/companions/LoRAs, settings.
-2. search_hf_models {"query": "sdxl anime", "kind": "image"|"lora"|"image_aux"} -> search Hugging Face repos.
-3. inspect_hf_repo {"repo_id": "owner/repo", "kind": "image"|"lora"|"image_aux"} -> list files, sizes, recommended_download bundle.
-4. download_model {"repo_id": "owner/repo", "files": [{"filename": "...", "role": "image"|"vae"|"clip_l"|"clip_g"|"t5xxl"|"llm_encoder"|"image_aux"|"lora", "size_bytes": 123}], "reason": "..."} -> start download (automatically waits until finished).
-5. repair_companions {"model": "filename.gguf", "reason": "..."} -> download missing VAE/CLIP/T5 companions for an installed model.
+2. search_hf_models {"query": "illustrious xl", "kind": "image"|"lora"|"image_aux"} -> search Hugging Face repos.
+3. inspect_hf_repo {"repo_id": "owner/repo", "kind": "image"|"lora"|"image_aux"} -> inspect family, trainable_lora, supports_refs, recommended_download, files.
+4. download_model {"repo_id": "owner/repo", "use_recommended": true, "reason": "..."} -> downloads the inspected recommended bundle (main file + required companions) and waits until finished. You may also pass "files": [...] explicitly.
+5. repair_companions {"model": "filename.gguf", "reason": "..."} -> downloads missing VAE/CLIP/T5 companions for an installed model and waits until finished.
 6. select_image_settings {"model": "optional.safetensors", "backend": "sdcpp"|"auto"|"comfyui"|"a1111", "image_quality": "fast"|"balanced"|"quality", "image_steps": 0, "image_cfg": 0, "image_width": 896, "image_height": 640, "image_sampler": "euler"} -> configure active model and quality.
-7. install_image_engine {"reason": "..."} -> install sd-server if missing.
-8. install_lora_trainer {"reason": "..."} -> install CUDA PyTorch LoRA trainer if missing.
+7. install_image_engine {"reason": "..."} -> installs sd-server if missing and waits until finished.
+8. install_lora_trainer {"reason": "..."} -> installs CUDA PyTorch LoRA trainer if missing and waits until finished.
 9. train_character_lora {"base_model": "optional_sdxl.safetensors", "trigger_word": "slx_name", "appearance_prompt": "english tags", "steps": 0, "reason": "..."} -> trains LoRA using the character's uploaded reference photos and waits until done.
 10. move_file_to_lora {"filename": "..."} -> fix a LoRA accidentally placed in image models.
 11. move_file_to_image {"filename": "..."} -> fix a full checkpoint accidentally placed in loras.
@@ -242,9 +354,14 @@ Available tools:
 Rules:
 - ALWAYS call get_hub_state first if you do not have current hub state yet.
 - Prefer already-installed compatible ready models over downloading new ones.
-- Match model style to the character/request (anime, realism, fantasy, etc.) and fit VRAM/RAM.
+- For LoRA training, check lora_trainer.gpu_ok FIRST. If gpu_ok is false (no NVIDIA CUDA >= 6 GB VRAM), do NOT download a checkpoint; call finish(ready=false) explaining that local LoRA training requires NVIDIA CUDA >= 6 GB and suggest Reference Photos mode.
+- When searching for a BASE CHECKPOINT to train a character LoRA on, NEVER search for the character's name or species (e.g. do NOT search "fox" or "elf")! Character identity comes from the user's reference photos. Search for general-purpose SDXL/Illustrious/Pony/SD1.5 full .safetensors/.ckpt base checkpoints (e.g. "illustrious xl", "pony diffusion xl", "sdxl", "juggernaut xl", "realistic vision xl").
+- After inspect_hf_repo confirms trainable_lora=true (for LoRA mode) or a ready bundle (for reference mode), call download_model with {"repo_id": "...", "use_recommended": true, "reason": "..."} so companion files and sizes are exact.
+- Complete workflow for LoRA mode: get_hub_state -> ensure gpu_ok -> ensure trainable .safetensors/.ckpt base model -> ensure lora_trainer.installed (call install_lora_trainer if false) -> ensure sdcpp_installed (call install_image_engine if false) -> call train_character_lora -> call select_image_settings (if needed) -> call update_character_image_config -> call finish.
+- Match model style to the character/request (anime, realism, furry, fantasy, etc.) and fit VRAM/RAM.
 - Keep at least 5 GB free disk space.
-- For LoRA training, you need a full .safetensors/.ckpt base checkpoint (never .gguf!) and CUDA trainer installed.
+- For LoRA training, never use a .gguf model! Only full .safetensors/.ckpt SDXL or SD1.5 checkpoints work.
+- Never repeat the exact same search or inspect call after receiving its result.
 - If the user declines a confirmation dialog, adapt safely or call finish(ready=false) explaining what was skipped.
 - Keep summaries concise and write final summary in ${replyLang}.`;
 }
@@ -349,7 +466,7 @@ export async function runImageAutopilot(params: {
         model: chatCfg.textModel,
         messages: messages as any,
         temperature: 0.15,
-        maxTokens: 700,
+        maxTokens: 1500,
         signal: sig,
         onToken: (tok) => {
           out += tok;
@@ -445,6 +562,45 @@ export async function runImageAutopilot(params: {
     }
   };
 
+  const waitAsyncInstall = async (
+    stepId: string,
+    kind: 'engine' | 'trainer',
+    initialStatus?: string
+  ): Promise<string> => {
+    const activeStates =
+      kind === 'engine' ? ['checking', 'downloading', 'extracting'] : ['creating_venv', 'installing'];
+    if (!initialStatus || !activeStates.includes(initialStatus)) {
+      return kind === 'engine' ? 'sd-server ready.' : 'LoRA trainer ready.';
+    }
+    const deadline = Date.now() + INSTALL_POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new Error('Cancelled');
+      await new Promise((r) => setTimeout(r, pollMs));
+      const st = await hub.getState(hubUrl, hubKey, signal);
+      latestHubState = st;
+      const info = kind === 'engine' ? st.image_engine?.sdcpp?.install : st.lora_trainer?.install;
+      const status = info?.status || '';
+      const msg = info?.message || '';
+      const pct = Math.round(Number(info?.progress || 0));
+      patchStep(stepId, {
+        progress: pct > 0 ? pct : undefined,
+        detail: msg || status,
+      });
+      if (status === 'error') {
+        throw new Error(info?.error || msg || `${kind} installation failed`);
+      }
+      if (status === 'done' || !activeStates.includes(status)) {
+        return kind === 'engine' ? 'sd-server installed.' : 'LoRA trainer installed.';
+      }
+    }
+    throw new Error(`${kind} installation timed out.`);
+  };
+
+  const inspectedCache = new Map<string, any>();
+  let consecutiveInvalid = 0;
+  let lastActionSig = '';
+  let repeatCount = 0;
+
   for (let stepIdx = 0; stepIdx < MAX_AGENT_STEPS; stepIdx++) {
     if (signal?.aborted) {
       return {
@@ -458,7 +614,7 @@ export async function runImageAutopilot(params: {
 
     let rawReply = '';
     try {
-      rawReply = await callLlm(messages, signal);
+      rawReply = await callLlm(trimHistory(messages), signal);
     } catch (err: any) {
       if (signal?.aborted) {
         return {
@@ -476,15 +632,68 @@ export async function runImageAutopilot(params: {
 
     const action = parseAutopilotAction(rawReply);
     if (!action) {
-      messages.push({ role: 'assistant', content: rawReply });
+      consecutiveInvalid++;
+      const preview = String(rawReply || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      pushStep({
+        id: makeStepId(),
+        tool: 'parse_error',
+        label:
+          language === 'ru'
+            ? `Некорректный ответ ИИ (${consecutiveInvalid}/${MAX_CONSECUTIVE_INVALID})`
+            : `Invalid AI response (${consecutiveInvalid}/${MAX_CONSECUTIVE_INVALID})`,
+        status: consecutiveInvalid >= MAX_CONSECUTIVE_INVALID ? 'error' : 'skipped',
+        detail:
+          preview ||
+          (language === 'ru' ? 'Пустой или обрезанный ответ модели' : 'Empty or truncated model reply'),
+      });
+      if (consecutiveInvalid >= MAX_CONSECUTIVE_INVALID) {
+        return {
+          ok: false,
+          summary:
+            language === 'ru'
+              ? `ИИ несколько раз вернул ответ не в формате JSON-команды.${preview ? ` Последний ответ: ${preview}` : ''}`
+              : `The AI repeatedly failed to return a valid JSON tool call.${preview ? ` Last reply: ${preview}` : ''}`,
+          steps,
+          updatedImageGen,
+        };
+      }
+      messages.push({ role: 'assistant', content: String(rawReply || '').slice(0, 400) });
       messages.push({
         role: 'user',
-        content: 'Invalid format. Reply with strictly one JSON object: {"tool": "...", "args": {...}}.',
+        content:
+          'Invalid format. Reply with strictly ONE valid JSON object and nothing else: {"tool": "<name>", "args": {...}}. Do not wrap in prose or unclosed <think> tags.',
       });
       continue;
     }
 
+    consecutiveInvalid = 0;
+    const actionSig = JSON.stringify(action);
+    if (actionSig === lastActionSig) {
+      repeatCount++;
+    } else {
+      lastActionSig = actionSig;
+      repeatCount = 1;
+    }
+
     messages.push({ role: 'assistant', content: JSON.stringify(action) });
+
+    if (repeatCount >= 3 && action.tool !== 'finish') {
+      pushStep({
+        id: makeStepId(),
+        tool: action.tool,
+        label: language === 'ru' ? `Повтор шага: ${action.tool}` : `Repeated step: ${action.tool}`,
+        status: 'skipped',
+        detail: language === 'ru' ? 'Пропущен повтор одинакового вызова' : 'Skipped duplicate action',
+      });
+      messages.push({
+        role: 'user',
+        content: `You already ran ${action.tool} with the exact same arguments ${repeatCount} times. Do NOT repeat it. Choose the next action (e.g. download_model, train_character_lora, search with a different query, or finish).`,
+      });
+      continue;
+    }
 
     if (action.tool === 'finish') {
       const ok = Boolean(action.args.ready !== false);
@@ -549,20 +758,47 @@ export async function runImageAutopilot(params: {
             | 'lora'
             | 'image_aux';
           const info = await hub.inspectHf(hubUrl, hubKey, repoId, kind, signal);
+          inspectedCache.set(repoId, info);
+          const rec = info?.recommended_download;
+          const compactRec = rec?.file
+            ? {
+                main_file: {
+                  filename: rec.file.filename,
+                  local_name: rec.file.local_name,
+                  role: rec.file.role,
+                  size_gb: rec.file.size_bytes ? Number((rec.file.size_bytes / 1024 ** 3).toFixed(2)) : 0,
+                  installed: Boolean(rec.file.installed),
+                },
+                companions_count: Array.isArray(rec.companions) ? rec.companions.length : 0,
+                total_gb: rec.total_bytes ? Number((rec.total_bytes / 1024 ** 3).toFixed(2)) : 0,
+                trainable_lora: Boolean(rec.trainable_lora ?? info?.trainable_lora),
+                all_installed: Boolean(rec.all_installed),
+              }
+            : null;
           patchStep(sEntry.id, {
             label: language === 'ru' ? `Проверка репозитория ${repoId}` : `Inspecting ${repoId}`,
             status: 'ok',
+            detail: compactRec
+              ? `${info?.family || '?'} / ${compactRec.trainable_lora ? 'LoRA-trainable' : 'inference'} / ${compactRec.total_gb} GB`
+              : info?.family || undefined,
           });
           toolResult = {
             ok: true,
             repo_id: repoId,
-            recommended_download: info?.recommended_download || null,
+            family: info?.family || '',
+            variant: info?.variant || '',
+            trainable_lora: Boolean(info?.trainable_lora),
+            supports_refs: Boolean(info?.supports_refs),
+            needs_companions: Boolean(info?.needs_companions),
+            recommended_download: compactRec,
             files: Array.isArray(info?.files)
               ? info.files.slice(0, 12).map((f: any) => ({
                   filename: f.filename,
+                  local_name: f.local_name,
                   size_bytes: f.size_bytes,
                   role: f.role,
-                  installed: f.installed,
+                  fit: f.fit,
+                  installed: Boolean(f.installed),
                 }))
               : [],
           };
@@ -570,7 +806,38 @@ export async function runImageAutopilot(params: {
         }
         case 'download_model': {
           const repoId = String(action.args.repo_id || '').trim();
-          const files = (Array.isArray(action.args.files) ? action.args.files : []) as HubDownloadFileSpec[];
+          let files = (Array.isArray(action.args.files) ? action.args.files : []) as HubDownloadFileSpec[];
+          let cachedInfo = inspectedCache.get(repoId);
+          if ((action.args.use_recommended === true || files.length === 0) && repoId) {
+            if (!cachedInfo) {
+              cachedInfo = await hub.inspectHf(hubUrl, hubKey, repoId, 'image', signal);
+              inspectedCache.set(repoId, cachedInfo);
+            }
+            const recSpecs = buildFilesFromRecommended(cachedInfo);
+            if (recSpecs.length > 0) {
+              files = recSpecs;
+            }
+          } else if (files.length > 0 && cachedInfo) {
+            const byName = new Map<string, any>();
+            for (const f of Array.isArray(cachedInfo.files) ? cachedInfo.files : []) {
+              byName.set(String(f.filename), f);
+            }
+            files = files.map((spec) => {
+              const found = byName.get(String(spec.filename || ''));
+              if (!found) return spec;
+              return {
+                ...spec,
+                role: (spec.role || found.role || 'image') as HubDownloadFileSpec['role'],
+                local_name: spec.local_name || found.local_name,
+                size_bytes: spec.size_bytes || found.size_bytes,
+              };
+            });
+          }
+          if (files.length === 0) {
+            patchStep(sEntry.id, { status: 'error', detail: 'No downloadable files found for repo.' });
+            toolResult = { ok: false, error: 'No files specified and no recommended_download available for this repo.' };
+            break;
+          }
           const totalBytes = files.reduce((s, f) => s + Math.max(0, Number(f.size_bytes || 0)), 0);
           if (!latestHubState) {
             latestHubState = await hub.getState(hubUrl, hubKey, signal);
@@ -603,8 +870,9 @@ export async function runImageAutopilot(params: {
           });
           await hub.startDownload(hubUrl, hubKey, { repo_id: repoId, files, load_after: true }, signal);
           const doneMsg = await waitDownload(sEntry.id);
+          latestHubState = await hub.getState(hubUrl, hubKey, signal);
           patchStep(sEntry.id, { status: 'ok', progress: 100, detail: doneMsg });
-          toolResult = { ok: true, message: doneMsg };
+          toolResult = { ok: true, message: doneMsg, active_model: latestHubState.settings?.image_model || '' };
           break;
         }
         case 'repair_companions': {
@@ -621,12 +889,19 @@ export async function runImageAutopilot(params: {
             toolResult = { ok: false, skipped: true, error: 'User declined companion repair.' };
             break;
           }
-          const res = await hub.repairCompanions(hubUrl, hubKey, model, signal);
           patchStep(sEntry.id, {
-            label: language === 'ru' ? `Компаньоны для ${model || 'активной модели'}` : `Repair companions`,
-            status: 'ok',
+            label: language === 'ru' ? `Компаньоны для ${model || 'активной модели'}` : 'Repair companions',
           });
-          toolResult = { ok: true, result: res };
+          const res = await hub.repairCompanions(hubUrl, hubKey, model, signal);
+          let detail = '';
+          if (res?.started) {
+            detail = await waitDownload(sEntry.id);
+            latestHubState = await hub.getState(hubUrl, hubKey, signal);
+          } else if (res?.already_complete) {
+            detail = language === 'ru' ? 'Все компаньоны уже установлены' : 'Already complete';
+          }
+          patchStep(sEntry.id, { status: 'ok', progress: 100, detail: detail || undefined });
+          toolResult = { ok: true, result: res, message: detail };
           break;
         }
         case 'select_image_settings': {
@@ -651,12 +926,14 @@ export async function runImageAutopilot(params: {
             toolResult = { ok: false, skipped: true, error: 'User declined engine install.' };
             break;
           }
-          const res = await hub.installEngine(hubUrl, hubKey, signal);
           patchStep(sEntry.id, {
-            label: language === 'ru' ? 'Установка sd-server запущена' : 'sd-server install started',
-            status: 'ok',
+            label: language === 'ru' ? 'Установка sd-server' : 'Installing sd-server',
+            progress: 0,
           });
-          toolResult = { ok: true, result: res };
+          const res = await hub.installEngine(hubUrl, hubKey, signal);
+          const doneMsg = await waitAsyncInstall(sEntry.id, 'engine', res?.status);
+          patchStep(sEntry.id, { status: 'ok', progress: 100, detail: doneMsg });
+          toolResult = { ok: true, message: doneMsg, result: res };
           break;
         }
         case 'install_lora_trainer': {
@@ -672,12 +949,14 @@ export async function runImageAutopilot(params: {
             toolResult = { ok: false, skipped: true, error: 'User declined LoRA trainer install.' };
             break;
           }
-          const res = await hub.installTrainer(hubUrl, hubKey, signal);
           patchStep(sEntry.id, {
-            label: language === 'ru' ? 'Установка тренера LoRA запущена' : 'LoRA trainer install started',
-            status: 'ok',
+            label: language === 'ru' ? 'Установка тренера LoRA' : 'Installing LoRA trainer',
+            progress: 0,
           });
-          toolResult = { ok: true, result: res };
+          const res = await hub.installTrainer(hubUrl, hubKey, signal);
+          const doneMsg = await waitAsyncInstall(sEntry.id, 'trainer', res?.status);
+          patchStep(sEntry.id, { status: 'ok', progress: 100, detail: doneMsg });
+          toolResult = { ok: true, message: doneMsg, result: res };
           break;
         }
         case 'train_character_lora': {
@@ -719,9 +998,19 @@ export async function runImageAutopilot(params: {
             await new Promise((r) => setTimeout(r, pollMs));
             const st = await hub.loraStatus(hubUrl || 'http://192.168.1.55:8080/v1', hubKey);
             finalJob = st?.job || finalJob;
+            const stageText = [
+              finalJob?.stage || '',
+              finalJob?.total_steps ? `${finalJob.step || 0}/${finalJob.total_steps}` : '',
+            ]
+              .filter(Boolean)
+              .join(' - ');
             patchStep(sEntry.id, {
-              label: language === 'ru' ? `Обучение LoRA (${Math.round(finalJob?.progress || 0)}%)` : `Training LoRA (${Math.round(finalJob?.progress || 0)}%)`,
+              label:
+                language === 'ru'
+                  ? `Обучение LoRA (${Math.round(finalJob?.progress || 0)}%)`
+                  : `Training LoRA (${Math.round(finalJob?.progress || 0)}%)`,
               progress: Math.round(finalJob?.progress || 0),
+              detail: stageText || undefined,
             });
           }
           if (finalJob?.status === 'error') {

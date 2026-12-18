@@ -789,6 +789,8 @@ def create_app() -> FastAPI:
     @app.post("/v1/images/repair-companions")
     @app.post("/api/images/repair-companions")
     async def repair_image_companions(req: Request):
+        if req.url.path.startswith("/v1/"):
+            _require_remote_image_admin(req, destructive=True)
         body: Dict[str, Any] = {}
         try:
             body = await req.json()
@@ -838,8 +840,11 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "busy")
         return {"ok": True, "started": True, "model": target_name, "missing": missing, "files": [f["local_name"] for f in dl_files]}
 
+    @app.post("/v1/images/move-lora")
     @app.post("/api/images/move-lora")
     async def move_image_to_lora(req: Request):
+        if req.url.path.startswith("/v1/"):
+            _require_remote_image_admin(req, destructive=True)
         data = await req.json()
         name = Path(str(data.get("filename") or "")).name
         if not name:
@@ -860,8 +865,11 @@ def create_app() -> FastAPI:
             res["active_image_model"] = fallback
         return res
 
+    @app.post("/v1/images/move-to-image")
     @app.post("/api/images/move-to-image")
     async def move_lora_to_image(req: Request):
+        if req.url.path.startswith("/v1/"):
+            _require_remote_image_admin(req, destructive=True)
         data = await req.json()
         name = Path(str(data.get("filename") or "")).name
         if not name:
@@ -1037,6 +1045,8 @@ def create_app() -> FastAPI:
     @app.post("/v1/images/lora/train")
     @app.post("/api/images/lora/train")
     async def train_lora(req: Request):
+        if req.url.path.startswith("/v1/"):
+            _require_remote_image_admin(req, destructive=True)
         body = await req.json()
         await asyncio.to_thread(coordinator.prepare_for_training)
         try:

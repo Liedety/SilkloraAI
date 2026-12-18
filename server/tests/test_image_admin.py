@@ -85,6 +85,10 @@ class RemoteImageAdminTests(unittest.TestCase):
         )
         self.assertEqual(self.remote.post("/v1/images/admin/engine/install").status_code, 403)
         self.assertEqual(self.remote.post("/v1/images/admin/lora/install").status_code, 403)
+        self.assertEqual(self.remote.post("/v1/images/repair-companions", json={}).status_code, 403)
+        self.assertEqual(self.remote.post("/v1/images/move-lora", json={"filename": "x.safetensors"}).status_code, 403)
+        self.assertEqual(self.remote.post("/v1/images/move-to-image", json={"filename": "x.safetensors"}).status_code, 403)
+        self.assertEqual(self.remote.post("/v1/images/lora/train", json={}).status_code, 403)
         self.assertEqual(self.remote.delete("/v1/images/admin/models/foo.safetensors").status_code, 403)
 
     def test_download_role_guard_disk_reserve_and_traversal(self):

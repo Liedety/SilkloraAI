@@ -43,7 +43,13 @@ export interface HubAdminState {
   };
   image_engine?: {
     preferred_backend?: string;
-    sdcpp?: { installed?: boolean; tag?: string; backend?: string; installing?: boolean };
+    sdcpp?: {
+      installed?: boolean;
+      tag?: string;
+      backend?: string;
+      installing?: boolean;
+      install?: { status?: string; progress?: number; message?: string; error?: string };
+    };
     is_busy?: boolean;
   };
   lora_trainer?: {
@@ -51,6 +57,7 @@ export interface HubAdminState {
     gpu_ok?: boolean;
     vram_gb?: number;
     warning?: string;
+    install?: { status?: string; progress?: number; message?: string; error?: string };
     job?: {
       status?: string;
       stage?: string;

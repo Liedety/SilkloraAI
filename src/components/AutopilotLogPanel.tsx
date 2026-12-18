@@ -50,7 +50,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
             {running
               ? t.autoImgPreparing
               : summaryOk === false
-                ? t.connectionFailed
+                ? t.autoImgFailedBadge
                 : t.autoImgReadyBadge}
           </span>
         </div>
@@ -124,7 +124,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
               </span>
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#ededee] truncate">{s.label}</span>
+                  <span className="text-[#ededee] break-words min-w-0">{s.label}</span>
                   {typeof s.progress === 'number' && s.status === 'running' && (
                     <span className="font-mono text-[10px] text-silk-400 tabular-nums shrink-0">
                       {s.progress}%
