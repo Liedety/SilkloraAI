@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeft,
@@ -96,7 +97,15 @@ import { ChatSettingsModal } from './ChatSettingsModal';
 import { ChatOverlays } from './chat/ChatOverlays';
 import { AvatarImage } from '../components/AvatarImage';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
+import { AutopilotLogPanel } from '../components/AutopilotLogPanel';
 import { ContextRing } from '../components/ContextRing';
+import {
+  assessSceneHubReadiness,
+  fetchHubAdminState,
+  runImageAutopilot,
+  type AutopilotConfirmationRequest,
+  type AutopilotStepEntry,
+} from '../services/ai';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import { resolveModelContextWindow } from '../services/ai/modelContext';
 import { activateEntries, collectActiveLorebooks } from '../services/lorebook/engine';
@@ -390,6 +399,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [angleInputMsgId, setAngleInputMsgId] = useState<string | null>(null);
   const [angleInputText, setAngleInputText] = useState('');
   const [showSceneGuide, setShowSceneGuide] = useState(false);
+  const [preflightRunning, setPreflightRunning] = useState(false);
+  const [preflightSteps, setPreflightSteps] = useState<AutopilotStepEntry[]>([]);
+  const [preflightSummary, setPreflightSummary] = useState<string | null>(null);
+  const [preflightOk, setPreflightOk] = useState<boolean | null>(null);
+  const [preflightConfirm, setPreflightConfirm] = useState<AutopilotConfirmationRequest | null>(null);
+  const preflightAbortRef = useRef<AbortController | null>(null);
+  const preflightConfirmResolverRef = useRef<((ok: boolean) => void) | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const cachedThemeRef = useRef<ThemeConfig | null>(readCachedTheme(undefined, DEFAULT_THEME));
@@ -1214,6 +1230,90 @@ export const ChatView: React.FC<ChatViewProps> = ({
       const userPersona = freshChat.personaId
         ? allCharacters.find((c) => c.id === freshChat.personaId) || null
         : null;
+
+      if (effSettings?.autoImageManager && imageCfg.isLocal && effSettings.localHubUrl) {
+        try {
+          const hubState = await fetchHubAdminState(
+            effSettings.localHubUrl,
+            effSettings.localHubKey,
+            controller.signal
+          );
+          const check = assessSceneHubReadiness({
+            state: hubState,
+            character: sceneCharacters[0],
+          });
+          if (!check.ready) {
+            const pfCtrl = new AbortController();
+            preflightAbortRef.current = pfCtrl;
+            setPreflightRunning(true);
+            setPreflightSteps([]);
+            setPreflightSummary(null);
+            setPreflightOk(null);
+            setPreflightConfirm(null);
+            const primaryChar = sceneCharacters[0];
+            const pfRes = await runImageAutopilot({
+              goal: `Pre-flight check before /scene generation. Resolve these issues on the PC hub so image generation succeeds cleanly: ${check.issues.join(' ')}`,
+              settings: effSettings,
+              activeApiKey,
+              language,
+              character: primaryChar
+                ? {
+                    name: primaryChar.name,
+                    description: primaryChar.description,
+                    scenario: primaryChar.scenario,
+                    mode: primaryChar.imageGen?.mode === 'lora' ? 'lora' : 'reference',
+                    referenceImages: primaryChar.imageGen?.referenceImages,
+                    avatar: primaryChar.avatar,
+                    appearancePrompt: primaryChar.imageGen?.appearancePrompt,
+                    styleHint: primaryChar.imageGen?.styleHint,
+                    loraName: primaryChar.imageGen?.loraName,
+                    loraTrigger: primaryChar.imageGen?.loraTrigger,
+                  }
+                : undefined,
+              signal: pfCtrl.signal,
+              callbacks: {
+                onStepsChange: (next) => setPreflightSteps(next),
+                onConfirm: (req) =>
+                  new Promise<boolean>((resolve) => {
+                    preflightConfirmResolverRef.current = resolve;
+                    setPreflightConfirm(req);
+                  }),
+              },
+            });
+            setPreflightSummary(pfRes.summary);
+            setPreflightOk(pfRes.ok);
+            setPreflightRunning(false);
+            setPreflightConfirm(null);
+            preflightAbortRef.current = null;
+            if (pfRes.updatedImageGen && primaryChar) {
+              const mergedImgGen = {
+                ...(primaryChar.imageGen || { enabled: true, mode: 'reference' as const }),
+                ...pfRes.updatedImageGen,
+              };
+              await db.characters.update(primaryChar.id, {
+                imageGen: mergedImgGen,
+                updatedAt: Date.now(),
+              });
+              primaryChar.imageGen = mergedImgGen;
+            }
+            if (!pfRes.ok) {
+              if (pfRes.summary && !pfRes.cancelled) {
+                alert(pfRes.summary);
+              }
+              setIsGeneratingScene(false);
+              return;
+            }
+          }
+        } catch (pfErr: any) {
+          setPreflightRunning(false);
+          setPreflightConfirm(null);
+          preflightAbortRef.current = null;
+          if (controller.signal.aborted) {
+            return;
+          }
+          // Fall through to standard pipeline error handling if admin state endpoint unavailable
+        }
+      }
 
       const result = await executeSceneGenerationPipeline({
         session: freshChat,
@@ -2967,6 +3067,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onClose={() => setShowSceneGuide(false)}
         language={language}
       />
+
+      {(preflightRunning || preflightConfirm) &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/80 p-4">
+            <div className="w-full max-w-md bg-silk-900 border border-white/25 p-4 space-y-3">
+              <div className="text-sm font-medium text-[#ededee]">{t.autoImgPreflightTitle}</div>
+              <AutopilotLogPanel
+                language={language}
+                running={preflightRunning}
+                steps={preflightSteps}
+                summary={preflightSummary}
+                summaryOk={preflightOk}
+                pendingConfirm={preflightConfirm}
+                onConfirm={(approved) => {
+                  setPreflightConfirm(null);
+                  preflightConfirmResolverRef.current?.(approved);
+                  preflightConfirmResolverRef.current = null;
+                }}
+                onCancel={() => {
+                  preflightAbortRef.current?.abort();
+                  sceneAbortRef.current?.abort();
+                }}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

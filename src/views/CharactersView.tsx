@@ -33,6 +33,7 @@ import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
 import { LorebookPicker } from '../components/LorebookPicker';
 import { CharacterGeneratorModal } from './characters/CharacterGeneratorModal';
+import { AutoCharacterScenesCard } from './characters/AutoCharacterScenesCard';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import {
   describeCharacterPhotoWithVision,
@@ -1499,7 +1500,24 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                 </div>
               )}
 
-              {editorTab === 'scenes' && (
+              {editorTab === 'scenes' && settings?.autoImageManager && (
+                <AutoCharacterScenesCard
+                  language={language}
+                  settings={settings}
+                  activeApiKey={activeApiKey}
+                  characterName={name}
+                  characterDescription={description}
+                  characterScenario={scenario}
+                  avatar={avatar}
+                  imageGen={imageGen}
+                  isUploadingRefs={isUploadingRefs}
+                  onUpdateImageGen={updateImageGen}
+                  onUploadRefPhotos={handleUploadRefPhotos}
+                  onUseAvatarAsRef={handleUseAvatarAsRef}
+                />
+              )}
+
+              {editorTab === 'scenes' && !settings?.autoImageManager && (
                 <div className="p-4 rounded-xl bg-silk-900 border hairline-border space-y-4">
                   {/* Enable Switch + Full Guide Button */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">

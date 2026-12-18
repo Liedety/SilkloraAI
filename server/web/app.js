@@ -2419,6 +2419,9 @@
         const lt = s.lora_trainer || {};
         const hasGpu = Boolean((state.hw && state.hw.gpu && state.hw.gpu.has_gpu) || e.gpu_offload);
         const allowIgpu = Boolean((state.settings && state.settings.allow_integrated_gpu) || (s.settings && s.settings.allow_integrated_gpu));
+        const allowRemoteImg = state.settings && typeof state.settings.allow_remote_image_admin === "boolean"
+            ? state.settings.allow_remote_image_admin
+            : (s.settings && typeof s.settings.allow_remote_image_admin === "boolean" ? s.settings.allow_remote_image_admin : true);
 
         const llmBadge = !e.available
             ? '<span class="badge bad">' + t("backendNone") + "</span>"
@@ -2450,6 +2453,7 @@
             "</div>" +
             devHtml +
             '<label class="check" style="margin-top:12px"><input type="checkbox" id="toggleAllowIgpu"' + (allowIgpu ? " checked" : "") + "><span>" + esc(t("allowIntegratedGpuLabel")) + "</span></label>" +
+            '<label class="check" style="margin-top:8px"><input type="checkbox" id="toggleRemoteImageAdmin"' + (allowRemoteImg ? " checked" : "") + "><span>" + esc(t("allowRemoteImageAdminLabel")) + "</span></label>" +
             '<div class="small muted" style="margin-top:10px">' + esc(t("engineLauncherNote")) + "</div>";
 
         if (!e.available) {
@@ -2476,6 +2480,18 @@
                 } catch (err) {
                     toast(err.message || t("error"));
                     igpuToggle.checked = !igpuToggle.checked;
+                }
+            };
+        }
+        const remoteImgToggle = $("#toggleRemoteImageAdmin");
+        if (remoteImgToggle) {
+            remoteImgToggle.onchange = async () => {
+                try {
+                    state.settings = await api("/api/settings", { method: "POST", body: { allow_remote_image_admin: remoteImgToggle.checked } });
+                    toast(t("saved"));
+                } catch (err) {
+                    toast(err.message || t("error"));
+                    remoteImgToggle.checked = !remoteImgToggle.checked;
                 }
             };
         }

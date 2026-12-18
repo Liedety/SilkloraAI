@@ -53,6 +53,7 @@ import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
 import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import { StorageAndBackupPanel } from './settings/StorageAndBackupPanel';
+import { AutoImageConsoleCard } from './settings/AutoImageConsoleCard';
 import {
   fetchAvailableModels,
   fetchVisionModels,
@@ -1531,7 +1532,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <BookOpen className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
                   <span>{t.sceneOpenGuideBtn}</span>
                 </button>
-                {!sceneImageIsLocal && (
+                {!sceneImageIsLocal && !settings?.autoImageManager && (
                   <button
                     onClick={handleRefreshImageModels}
                     disabled={isLoadingImageModels}
@@ -1546,6 +1547,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <p className="text-xs text-silk-400 leading-snug">{t.sceneGenSettingsDesc}</p>
 
+            <AutoImageConsoleCard
+              language={language}
+              settings={settings}
+              activeApiKey={apiKeys.find((k) => k.isActive)}
+            />
+
+            {!settings?.autoImageManager && (
+              <>
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs text-silk-300 font-medium">
                 <span>{t.sceneAspectLabel}</span>
@@ -1668,6 +1677,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     })
                   )}
                 </div>
+              </>
+            )}
               </>
             )}
           </div>

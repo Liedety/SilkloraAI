@@ -1150,6 +1150,7 @@ test('progress bar helpers, symmetric LoRA variant compatibility, skippedLoras p
   const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
   for (const rel of [
     'src/components/ActivityProgressBar.tsx',
+    'src/components/AutopilotLogPanel.tsx',
     'src/components/SceneHelp.tsx',
     'src/components/ContextRing.tsx',
     'src/components/LorebookPicker.tsx',
@@ -1162,11 +1163,13 @@ test('progress bar helpers, symmetric LoRA variant compatibility, skippedLoras p
     'src/views/ChatSettingsModal.tsx',
     'src/views/CharactersView.tsx',
     'src/views/characters/CharacterGeneratorModal.tsx',
+    'src/views/characters/AutoCharacterScenesCard.tsx',
     'src/views/GroupsView.tsx',
     'src/views/LorebooksView.tsx',
     'src/views/lorebooks/LorebookEntryModal.tsx',
     'src/views/SettingsView.tsx',
     'src/views/settings/StorageAndBackupPanel.tsx',
+    'src/views/settings/AutoImageConsoleCard.tsx',
     'src/App.tsx',
   ]) {
     const content = fs.readFileSync(path.resolve(rel), 'utf-8');

@@ -591,21 +591,45 @@ def create_app() -> FastAPI:
             rec["all_installed"] = all_inst
         return result
 
-    @app.post("/api/downloads")
-    async def start_download(req: Request):
-        data = await req.json()
+    DISK_RESERVE_BYTES = 5 * 1024 * 1024 * 1024
+
+    def _require_remote_image_admin(request: Request, *, destructive: bool = False) -> None:
+        host = request.client.host if request.client else ""
+        if host in LOOPBACK:
+            return
+        cfg = settings.get_all()
+        if not bool(cfg.get("allow_remote_image_admin", True)):
+            raise HTTPException(
+                403,
+                "Remote image management is disabled in the PC dashboard (System tab).",
+            )
+        if destructive and not auth.auth.is_enabled():
+            raise HTTPException(
+                403,
+                "Enable LAN access key protection in the PC dashboard before running remote downloads, installs, or deletions.",
+            )
+
+    def _launch_download(data: Dict[str, Any], *, image_only: bool = False, reserve_bytes: int = 0) -> Dict[str, Any]:
+        import shutil as _shutil
+
         repo_id = store.parse_repo_id(str(data.get("repo_id") or ""))
         raw_files = data.get("files") or []
         if "/" not in repo_id or not raw_files:
             raise HTTPException(400, "repo_id and files are required")
         allowed_exts = (".gguf", ".safetensors", ".ckpt")
-        allowed_roles = {"model", "projector", "image", "vae", "clip_l", "clip_g", "t5xxl", "llm_encoder", "image_aux", "lora"}
+        allowed_roles = (
+            {"image", "vae", "clip_l", "clip_g", "t5xxl", "llm_encoder", "image_aux", "lora"}
+            if image_only
+            else {"model", "projector", "image", "vae", "clip_l", "clip_g", "t5xxl", "llm_encoder", "image_aux", "lora"}
+        )
         specs = []
         for item in raw_files:
             filename = str(item.get("filename") or "")
             if not filename.lower().endswith(allowed_exts) or ".." in filename or filename.startswith("/"):
                 raise HTTPException(400, "invalid file name")
-            role = str(item.get("role") or "model")
+            role = str(item.get("role") or ("image" if image_only else "model"))
+            if image_only and role not in allowed_roles:
+                raise HTTPException(400, f"role '{role}' is not permitted for remote image admin")
             if role not in allowed_roles:
                 role = "model"
             item_repo = store.parse_repo_id(str(item.get("repo_id") or repo_id)) if item.get("repo_id") else repo_id
@@ -628,6 +652,22 @@ def create_app() -> FastAPI:
             if item.get("family"):
                 spec["family"] = str(item["family"])
             specs.append(spec)
+
+        if reserve_bytes > 0:
+            total_bytes = sum(max(0, int(s.get("size_bytes") or 0)) for s in specs)
+            try:
+                IMAGE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+                free_bytes = int(_shutil.disk_usage(IMAGE_MODELS_DIR).free)
+            except Exception:
+                free_bytes = 0
+            if free_bytes > 0 and free_bytes < total_bytes + reserve_bytes:
+                need_gb = round((total_bytes + reserve_bytes) / (1024 ** 3), 2)
+                free_gb = round(free_bytes / (1024 ** 3), 2)
+                raise HTTPException(
+                    507,
+                    f"Insufficient disk space: need ~{need_gb} GB (incl. 5 GB reserve), only {free_gb} GB free.",
+                )
+
         load_after = bool(data.get("load_after"))
 
         def on_complete(names):
@@ -650,7 +690,7 @@ def create_app() -> FastAPI:
                 if load_after or not settings.get_all().get("image_model"):
                     settings.update({"image_model": s["local_name"]})
 
-            if not load_after:
+            if not load_after or image_only:
                 return
             model = next((s["local_name"] for s in specs if s["role"] == "model"), None)
             projector = next((s["local_name"] for s in specs if s["role"] == "projector"), None)
@@ -666,7 +706,12 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "another download is in progress")
         except OSError:
             raise HTTPException(507, "not enough disk space")
-        return {"ok": True}
+        return {"ok": True, "files": [s["local_name"] for s in specs]}
+
+    @app.post("/api/downloads")
+    async def start_download(req: Request):
+        data = await req.json()
+        return _launch_download(data, image_only=False, reserve_bytes=0)
 
     @app.post("/api/downloads/cancel")
     def cancel_download():
@@ -719,9 +764,23 @@ def create_app() -> FastAPI:
             patch["image_backend"] = data["backend"]
         if "image_quality" in data and data["image_quality"] in ("fast", "balanced", "quality"):
             patch["image_quality"] = data["image_quality"]
-        for key in ("image_vae", "image_clip_l", "image_clip_g", "image_t5xxl", "image_llm_encoder"):
+        for key in ("image_vae", "image_clip_l", "image_clip_g", "image_t5xxl", "image_llm_encoder", "image_sampler", "image_low_vram"):
             if key in data:
-                patch[key] = Path(str(data[key])).name if data[key] else ""
+                val = str(data[key] or "").strip()
+                if key in ("image_vae", "image_clip_l", "image_clip_g", "image_t5xxl", "image_llm_encoder"):
+                    patch[key] = Path(val).name if val else ""
+                else:
+                    patch[key] = val
+        if "image_steps" in data:
+            sval = int(data["image_steps"] or 0)
+            patch["image_steps"] = 0 if sval <= 0 else max(4, min(60, sval))
+        if "image_cfg" in data:
+            fval = float(data["image_cfg"] or 0)
+            patch["image_cfg"] = 0.0 if fval <= 0 else max(1.0, min(15.0, fval))
+        if "image_width" in data:
+            patch["image_width"] = max(256, min(2048, int(data["image_width"])))
+        if "image_height" in data:
+            patch["image_height"] = max(256, min(2048, int(data["image_height"])))
         updated = settings.update(patch)
         if "image_model" in patch and not patch["image_model"]:
             await asyncio.to_thread(image_engine.unload)
@@ -1021,6 +1080,162 @@ def create_app() -> FastAPI:
         library.drop_meta(f"loras/{filename}")
         return {"ok": True}
 
+    # ------------------------------------------------------------------ Remote Image & LoRA Autopilot Admin API (/v1/images/admin/*)
+
+    @app.get("/v1/images/admin/state")
+    def remote_image_admin_state(request: Request):
+        import shutil as _shutil
+
+        _require_remote_image_admin(request, destructive=False)
+        cfg = settings.get_all()
+        hw = _safe_status("hardware", lambda: analyze_hardware(fresh_gpu=False), {})
+        IMAGE_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        disk = _shutil.disk_usage(IMAGE_MODELS_DIR)
+        lib = library.scan_image_library(cfg.get("image_model"))
+        image_settings = {
+            k: cfg.get(k)
+            for k in (
+                "image_backend",
+                "image_model",
+                "image_vae",
+                "image_clip_l",
+                "image_clip_g",
+                "image_t5xxl",
+                "image_llm_encoder",
+                "image_steps",
+                "image_cfg",
+                "image_width",
+                "image_height",
+                "image_sampler",
+                "image_quality",
+                "image_low_vram",
+            )
+        }
+        return {
+            "allow_remote_image_admin": bool(cfg.get("allow_remote_image_admin", True)),
+            "lan_auth_enabled": bool(auth.auth.is_enabled()),
+            "hardware": {
+                "gpu": hw.get("gpu", {}),
+                "ram": hw.get("ram", {}),
+                "disk": {
+                    "total_bytes": int(disk.total),
+                    "free_bytes": int(disk.free),
+                    "reserve_bytes": DISK_RESERVE_BYTES,
+                },
+            },
+            "image_engine": _safe_status("image_engine", image_engine.engine_status, {}),
+            "lora_trainer": _safe_status("lora_trainer", lambda: lora_trainer.status(hw=hw), {}),
+            "coordinator": _safe_status("coordinator", coordinator.status, {}),
+            "download": _safe_status("downloads", downloads.status, None),
+            "settings": image_settings,
+            "library": lib,
+        }
+
+    @app.get("/v1/images/admin/hf/search")
+    async def remote_image_hf_search(request: Request, q: str = "", kind: str = "image", author: str = ""):
+        _require_remote_image_admin(request, destructive=False)
+        safe_kind = kind if kind in ("image", "lora", "image_aux") else "image"
+        query = q.strip()
+        author_filter = author.strip().lstrip("@")
+        if not query and not author_filter:
+            return {"results": []}
+        if "huggingface.co/" in query:
+            query = store.parse_repo_id(query).split("/")[-1]
+        try:
+            results = await asyncio.to_thread(store.search, query, safe_kind, arch_check, author=author_filter)
+        except store.StoreError as e:
+            raise HTTPException(502, str(e))
+        return {"results": results}
+
+    @app.post("/v1/images/admin/hf/inspect")
+    async def remote_image_hf_inspect(request: Request):
+        _require_remote_image_admin(request, destructive=False)
+        data = await request.json()
+        repo_id = store.parse_repo_id(str(data.get("repo_id") or ""))
+        kind = str(data.get("kind") or "image")
+        safe_kind = kind if kind in ("image", "lora", "image_aux") else "image"
+        if "/" not in repo_id:
+            raise HTTPException(400, "repo_id is required")
+        hw = analyze_hardware(fresh_gpu=False)
+        try:
+            result = await asyncio.to_thread(store.inspect_repo, repo_id, hw, arch_check, safe_kind)
+        except store.StoreError as e:
+            code = 404 if str(e) == "not_found" else 502
+            raise HTTPException(code, str(e))
+        installed = set(installed_names())
+        for f in result.get("files", []):
+            f["installed"] = f["local_name"] in installed
+        rec = result.get("recommended_download")
+        if isinstance(rec, dict) and rec.get("file"):
+            rec["file"]["installed"] = rec["file"].get("local_name") in installed
+            all_inst = bool(rec["file"]["installed"])
+            for c in rec.get("companions") or []:
+                c["installed"] = c.get("local_name") in installed
+                all_inst = all_inst and bool(c["installed"])
+            rec["all_installed"] = all_inst
+        return result
+
+    @app.post("/v1/images/admin/downloads")
+    async def remote_image_start_download(request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        data = await request.json()
+        return _launch_download(data, image_only=True, reserve_bytes=DISK_RESERVE_BYTES)
+
+    @app.post("/v1/images/admin/downloads/cancel")
+    def remote_image_cancel_download(request: Request):
+        _require_remote_image_admin(request, destructive=False)
+        downloads.cancel()
+        return {"ok": True}
+
+    @app.post("/v1/images/admin/engine/install")
+    def remote_image_install_engine(request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        return image_engine.install_sdcpp_async()
+
+    @app.post("/v1/images/admin/lora/install")
+    def remote_image_install_lora_trainer(request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        return lora_trainer.install_trainer_async()
+
+    @app.delete("/v1/images/admin/models/{filename}")
+    async def remote_image_delete_model(filename: str, request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        if Path(filename).name != filename or ".." in filename:
+            raise HTTPException(400, "invalid filename")
+        p = IMAGE_MODELS_DIR / filename
+        if not p.is_file():
+            raise HTTPException(404, "file not found")
+        if settings.get_all().get("image_model") == filename:
+            await asyncio.to_thread(image_engine.unload)
+            settings.update({"image_model": ""})
+        p.unlink()
+        library.drop_meta(f"image/{filename}")
+        return {"ok": True, "deleted": filename}
+
+    @app.delete("/v1/images/admin/aux/{filename}")
+    def remote_image_delete_aux(filename: str, request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        if Path(filename).name != filename or ".." in filename:
+            raise HTTPException(400, "invalid filename")
+        p = IMAGE_AUX_DIR / filename
+        if not p.is_file():
+            raise HTTPException(404, "file not found")
+        p.unlink()
+        library.drop_meta(f"image_aux/{filename}")
+        return {"ok": True, "deleted": filename}
+
+    @app.delete("/v1/images/admin/loras/{filename}")
+    def remote_image_delete_lora(filename: str, request: Request):
+        _require_remote_image_admin(request, destructive=True)
+        if Path(filename).name != filename or ".." in filename:
+            raise HTTPException(400, "invalid filename")
+        p = LORAS_DIR / filename
+        if not p.is_file():
+            raise HTTPException(404, "file not found")
+        p.unlink()
+        library.drop_meta(f"loras/{filename}")
+        return {"ok": True, "deleted": filename}
+
     # ------------------------------------------------------------------ Server AI Model-Finder Assistant
 
     @app.get("/api/assistant/config")
@@ -1091,6 +1306,8 @@ def create_app() -> FastAPI:
             clean["allow_integrated_gpu"] = bool(data["allow_integrated_gpu"])
         if "lan_auth_enabled" in data:
             auth.auth.set_enabled(bool(data["lan_auth_enabled"]))
+        if "allow_remote_image_admin" in data:
+            clean["allow_remote_image_admin"] = bool(data["allow_remote_image_admin"])
         updated = dict(settings.update(clean))
         if updated.get("assistant_api_key"):
             updated["assistant_api_key"] = assistant.public_config()["api_key_preview"]
