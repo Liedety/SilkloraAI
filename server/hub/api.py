@@ -361,7 +361,7 @@ def create_app() -> FastAPI:
                 finally:
                     job.cancel.set()
 
-            return StreamingResponse(event_stream(), media_type="text/event-stream", headers=headers)
+            return StreamingResponse(event_stream(), media_type="text/event-stream; charset=utf-8", headers=headers)
 
         def run_blocking():
             with engine.inference_lock:

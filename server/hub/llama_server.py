@@ -654,11 +654,13 @@ class LlamaServerModel:
         url = f"{self.proc.base_url}/v1/chat/completions"
         if not stream:
             resp = requests.post(url, json=payload, timeout=(15, 600))
+            resp.encoding = "utf-8"
             if resp.status_code != 200:
                 raise RuntimeError(_extract_http_error(resp))
             return resp.json()
 
         resp = requests.post(url, json=payload, stream=True, timeout=(15, 600))
+        resp.encoding = "utf-8"
         if resp.status_code != 200:
             err = _extract_http_error(resp)
             resp.close()
@@ -666,10 +668,13 @@ class LlamaServerModel:
 
         def _iter_sse():
             try:
-                for raw in resp.iter_lines(decode_unicode=True):
+                for raw in resp.iter_lines(decode_unicode=False):
                     if not raw:
                         continue
-                    line = raw.strip()
+                    if isinstance(raw, (bytes, bytearray)):
+                        line = raw.decode("utf-8", errors="replace").strip()
+                    else:
+                        line = str(raw).strip()
                     if not line.startswith("data:"):
                         continue
                     data_str = line[5:].strip()
@@ -713,7 +718,9 @@ def _extract_http_error(resp: requests.Response) -> str:
                 return str(err)
     except Exception:
         pass
-    return (resp.text or f"HTTP {resp.status_code}")[:500]
+    raw = getattr(resp, "content", None)
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else (resp.text or "")
+    return (text or f"HTTP {resp.status_code}")[:500]
 
 
 def is_oom_error(text: str) -> bool:
