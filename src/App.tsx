@@ -5,6 +5,7 @@ import { translations } from './i18n';
 import type { Language } from './types';
 import { Navigation, type TabType } from './components/Navigation';
 import { FloatingSaveButton } from './components/FloatingSaveButton';
+import { AppDialogHost } from './components/AppDialog';
 import { CharactersView } from './views/CharactersView';
 import { GroupsView } from './views/GroupsView';
 import { LorebooksView } from './views/LorebooksView';
@@ -193,6 +194,7 @@ export const App: React.FC = () => {
         savedLabel={t.savedButtonLabel}
         accentColor={resolvedTheme.accentColor}
       />
+      <AppDialogHost language={language} />
     </div>
   );
 };

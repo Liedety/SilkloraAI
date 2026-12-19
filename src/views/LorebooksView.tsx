@@ -11,6 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { db } from '../db';
+import { appConfirm, appToast } from '../components/AppDialog';
 import { translations } from '../i18n';
 import type { Language, Lorebook, LorebookEntry, LorebookPosition } from '../types';
 import {
@@ -131,7 +132,8 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
 
   const handleDeleteBook = async (bookId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm(t.confirmDeleteLorebook)) return;
+    const ok = await appConfirm(t.confirmDeleteLorebook, { danger: true });
+    if (!ok) return;
     await db.lorebookEntries.where('lorebookId').equals(bookId).delete();
     await db.lorebooks.delete(bookId);
     if (editingBookId === bookId) {
@@ -170,7 +172,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
       }
       openBookEditor(book);
     } catch (err: any) {
-      alert(err?.message || 'Failed to import lorebook JSON');
+      appToast(err?.message || 'Failed to import lorebook JSON', 'error');
     }
   };
 
@@ -237,7 +239,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                   setEditingBookId(null);
                   setBookDraft(null);
                 }}
-                className="p-2 bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300 shrink-0"
+                className="p-2 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300 shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
               </button>
@@ -253,7 +255,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleExportBook(bookDraft)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200"
               >
                 <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span className="hidden sm:inline">{t.lorebookExportJson}</span>
@@ -261,7 +263,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
               <button
                 type="button"
                 onClick={handleSaveBook}
-                className="px-3 py-1.5 btn-primary text-xs font-medium"
+                className="px-3 py-1.5 ui-control-radius btn-primary text-xs font-medium"
               >
                 {t.save}
               </button>
@@ -317,13 +319,13 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                       value={entrySearch}
                       onChange={(e) => setEntrySearch(e.target.value)}
                       placeholder={t.lorebooksSearchPlaceholder}
-                      className="w-full pl-8 pr-3 py-2 bg-silk-900 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
+                      className="w-full pl-8 pr-3 py-2 ui-control-radius bg-silk-900 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleAddEntry}
-                    className="flex items-center gap-1.5 px-3 py-2 btn-primary text-xs font-medium shrink-0"
+                    className="flex items-center gap-1.5 px-3 py-2 ui-control-radius btn-primary text-xs font-medium shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
                     <span>{t.lorebookAddEntry}</span>
@@ -331,7 +333,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                 </div>
 
                 {visibleEntries.length === 0 ? (
-                  <div className="p-6 bg-silk-900 border hairline-border text-center text-xs text-silk-400">
+                  <div className="p-6 ui-surface-radius bg-silk-900 border hairline-border text-center text-xs text-silk-400">
                     {t.lorebookAddEntry}
                   </div>
                 ) : (
@@ -339,7 +341,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                     {visibleEntries.map((entry) => (
                       <div
                         key={entry.id}
-                        className="p-3 bg-silk-900 border hairline-border flex items-start justify-between gap-3"
+                        className="p-3 ui-surface-radius bg-silk-900 border hairline-border flex items-start justify-between gap-3"
                       >
                         <div
                           className="flex-1 min-w-0 cursor-pointer space-y-1"
@@ -354,11 +356,11 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                               {entry.comment || entry.keys[0] || t.lorebookEntryTitle}
                             </span>
                             {entry.constant && (
-                              <span className="px-1.5 py-0.5 text-[10px] font-mono border border-white/25 bg-silk-850 text-[#ededee]">
+                              <span className="px-1.5 py-0.5 ui-control-radius text-[10px] font-mono border border-white/25 bg-silk-850 text-[#ededee]">
                                 CONST
                               </span>
                             )}
-                            <span className="px-1.5 py-0.5 text-[10px] font-mono border hairline-border bg-silk-950 text-silk-400">
+                            <span className="px-1.5 py-0.5 ui-control-radius text-[10px] font-mono border hairline-border bg-silk-950 text-silk-400">
                               {positionLabel(entry.position)}
                               {entry.position === 'at_depth' ? ` @${entry.depth}` : ''}
                             </span>
@@ -382,7 +384,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleToggleEntry(entry)}
-                            className={`px-2 py-1 border text-[10px] font-mono ${
+                            className={`px-2 py-1 ui-control-radius border text-[10px] font-mono ${
                               entry.enabled
                                 ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/25'
                                 : 'bg-silk-950 hairline-border text-silk-500'
@@ -393,14 +395,14 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                           <button
                             type="button"
                             onClick={() => setEditingEntry(entry)}
-                            className="p-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300"
+                            className="p-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300"
                           >
                             <Edit3 className="w-3.5 h-3.5" strokeWidth={1.6} />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteEntry(entry.id)}
-                            className="p-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-rose-400"
+                            className="p-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-rose-400"
                           >
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                           </button>
@@ -411,7 +413,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                 )}
               </>
             ) : (
-              <div className="space-y-3 bg-silk-900 border hairline-border p-4">
+              <div className="space-y-3 ui-card-radius bg-silk-900 border hairline-border p-4">
                 <div>
                   <label className="block text-xs font-medium text-silk-300 mb-1">
                     {t.lorebookNameLabel}
@@ -420,7 +422,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                     type="text"
                     value={bookDraft.name}
                     onChange={(e) => updateBookDraft({ name: e.target.value })}
-                    className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] focus:outline-none focus:border-white/30"
+                    className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] focus:outline-none focus:border-white/30"
                   />
                 </div>
 
@@ -432,7 +434,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                     rows={2}
                     value={bookDraft.description || ''}
                     onChange={(e) => updateBookDraft({ description: e.target.value })}
-                    className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] resize-none focus:outline-none focus:border-white/30"
+                    className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] resize-none focus:outline-none focus:border-white/30"
                   />
                 </div>
 
@@ -447,7 +449,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                       max={64}
                       value={bookDraft.scanDepth}
                       onChange={(e) => updateBookDraft({ scanDepth: Math.max(1, Number(e.target.value) || 4) })}
-                      className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums"
+                      className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums"
                     />
                   </div>
                   <div>
@@ -464,7 +466,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                           tokenBudgetPercent: Math.max(5, Math.min(80, Number(e.target.value) || 25)),
                         })
                       }
-                      className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums"
+                      className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums"
                     />
                   </div>
                   <div>
@@ -480,7 +482,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                       onChange={(e) =>
                         updateBookDraft({ maxRecursionSteps: Math.max(0, Number(e.target.value) || 0) })
                       }
-                      className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums disabled:opacity-40"
+                      className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] font-mono tabular-nums disabled:opacity-40"
                     />
                   </div>
                 </div>
@@ -545,7 +547,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
           </h1>
 
           <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1.5 px-3 py-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs font-medium text-[#ededee] cursor-pointer">
+            <label className="flex items-center gap-1.5 px-3 py-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs font-medium text-[#ededee] cursor-pointer">
               <Upload className="w-3.5 h-3.5 text-silk-300" strokeWidth={1.6} />
               <span>{t.lorebookImportJson}</span>
               <input
@@ -558,7 +560,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
             <button
               type="button"
               onClick={handleCreateBook}
-              className="flex items-center gap-1.5 px-3 py-1.5 btn-primary text-xs font-medium"
+              className="flex items-center gap-1.5 px-3 py-1.5 ui-control-radius btn-primary text-xs font-medium"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
               <span>{t.lorebookCreate}</span>
@@ -584,7 +586,7 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
           </div>
 
           {filteredBooks.length === 0 ? (
-            <div className="p-8 bg-silk-900 border hairline-border flex flex-col items-center justify-center text-center gap-3">
+            <div className="p-8 ui-card-radius bg-silk-900 border hairline-border flex flex-col items-center justify-center text-center gap-3">
               <BookOpen className="w-7 h-7 text-silk-500" strokeWidth={1.4} />
               <p className="text-xs text-silk-400 max-w-md leading-relaxed">{t.lorebooksEmpty}</p>
             </div>
@@ -596,12 +598,12 @@ export const LorebooksView: React.FC<LorebooksViewProps> = ({
                   <div
                     key={book.id}
                     onClick={() => openBookEditor(book)}
-                    className="p-4 bg-silk-900 border hairline-border hover:border-white/25 cursor-pointer flex flex-col justify-between gap-3 transition-colors"
+                    className="p-4 ui-card-radius bg-silk-900 border hairline-border hover:border-white/25 cursor-pointer flex flex-col justify-between gap-3 transition-colors"
                   >
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="text-sm font-medium text-[#ededee] truncate">{book.name}</h3>
-                        <span className="px-1.5 py-0.5 text-[10px] font-mono bg-silk-950 border hairline-border text-silk-300 shrink-0 tabular-nums">
+                        <span className="px-1.5 py-0.5 ui-control-radius text-[10px] font-mono bg-silk-950 border hairline-border text-silk-300 shrink-0 tabular-nums">
                           {t.lorebookEntriesCount.replace('{n}', String(count))}
                         </span>
                       </div>

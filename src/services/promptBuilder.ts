@@ -634,6 +634,14 @@ Instruction: ${anchorStyleInstruction}
     prompt += `\n### ${ru ? 'УКАЗАНИЕ ПО ОБЪЕМУ НА ЭТОТ ХОД' : 'THIS-TURN LENGTH OVERRIDE'}:\n${turnLengthOverride}\n`;
   }
 
+  if (ru) {
+    prompt += `\n### СТРОГИЙ ЯЗЫК ОТВЕТА:
+Пиши весь ответ (мысли, действия и реплики) строго на естественном русском языке. Не вставляй китайские иероглифы, случайные английские слова или переводы слов в скобках.\n`;
+  } else {
+    prompt += `\n### STRICT LANGUAGE LOCK:
+Write your entire reply (thoughts, actions, and dialogue) strictly in natural English. Never emit Chinese/Hanzi or stray foreign-script characters.\n`;
+  }
+
   // Single positive Emotion section at prompt end (ZERO negative Pink-Elephant examples or "[]" wrappers!)
   if (currentSpeaker?.emotions && currentSpeaker.emotions.length > 0) {
     const emotionNames = currentSpeaker.emotions.map((e) => e.name).join(', ');
@@ -706,8 +714,35 @@ export function buildSceneNote(params: {
   mentionedNames?: string[];
   /** Optional anchored visual scene state (location, lighting, clothes). */
   sceneState?: SceneState;
+  /** Compact recency anchors reinforcing thoughts, style, directives, and language lock at the tail. */
+  thoughtsEnabled?: boolean;
+  styleName?: string;
+  styleInstruction?: string;
+  chatDirectives?: string;
+  strictLanguage?: boolean;
 }): string {
-  const { speakerName, userName, speakerGender, userGender, language = 'en', relationshipScore = 0, relationshipDetail = null, memoryNodes = [], memoryEdges = [], queryContext = '', emotionNames, guidance, presentNames = [], mentionedNames = [], sceneState } = params;
+  const {
+    speakerName,
+    userName,
+    speakerGender,
+    userGender,
+    language = 'en',
+    relationshipScore = 0,
+    relationshipDetail = null,
+    memoryNodes = [],
+    memoryEdges = [],
+    queryContext = '',
+    emotionNames,
+    guidance,
+    presentNames = [],
+    mentionedNames = [],
+    sceneState,
+    thoughtsEnabled = false,
+    styleName,
+    styleInstruction,
+    chatDirectives,
+    strictLanguage = false,
+  } = params;
   const ru = language === 'ru';
   const lines: string[] = [];
   if (presentNames.length > 0) {
@@ -776,10 +811,41 @@ export function buildSceneNote(params: {
   if (sceneState?.location?.locationName) {
     const speakerActor = sceneState.actors.find((a) => a.name.toLowerCase() === speakerName.toLowerCase());
     const clothHint = speakerActor?.clothing ? ` (${speakerActor.clothing})` : '';
+    const poseHint = speakerActor?.poseOrAction ? `, ${ru ? 'поза/действие' : 'pose/action'}: ${speakerActor.poseOrAction}` : '';
     lines.push(
       ru
-        ? `Текущая обстановка: ${sceneState.location.locationName}, свет: ${sceneState.location.lighting}${clothHint ? `, одежда ${speakerName}: ${speakerActor!.clothing}` : ''}.`
-        : `Current physical setting: ${sceneState.location.locationName}, lighting: ${sceneState.location.lighting}${clothHint ? `, wearing: ${speakerActor!.clothing}` : ''}.`
+        ? `Текущая обстановка: ${sceneState.location.locationName}, свет: ${sceneState.location.lighting}${clothHint ? `, одежда ${speakerName}: ${speakerActor!.clothing}` : ''}${poseHint}.`
+        : `Current physical setting: ${sceneState.location.locationName}, lighting: ${sceneState.location.lighting}${clothHint ? `, wearing: ${speakerActor!.clothing}` : ''}${poseHint}.`
+    );
+  }
+  if (thoughtsEnabled) {
+    lines.push(
+      ru
+        ? `Формат мыслей: перед действиями и репликой обязательно напиши внутренний монолог ${speakerName} внутри <thought>...</thought>.`
+        : `Thoughts format: before spoken lines or actions, ALWAYS write ${speakerName}'s inner monologue inside <thought>...</thought>.`
+    );
+  }
+  if (styleName && styleName.trim()) {
+    const shortStyle = (styleInstruction || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    lines.push(
+      ru
+        ? `Стиль текста: «${styleName.trim()}»${shortStyle ? ` — ${shortStyle}` : ''}`
+        : `Writing style: ${styleName.trim()}${shortStyle ? ` — ${shortStyle}` : ''}`
+    );
+  }
+  if (chatDirectives && chatDirectives.trim()) {
+    const shortDir = chatDirectives.replace(/\s+/g, ' ').trim().slice(0, 320);
+    lines.push(
+      ru
+        ? `Постоянные правила чата (высший приоритет): ${shortDir}`
+        : `Chat directives (highest priority): ${shortDir}`
+    );
+  }
+  if (strictLanguage) {
+    lines.push(
+      ru
+        ? 'Язык: отвечай строго на русском (кириллица), без китайских иероглифов и без случайных английских вставок.'
+        : 'Language: reply strictly in English, with no Chinese/Hanzi or stray foreign-script words.'
     );
   }
   if (guidance && guidance.trim()) {

@@ -31,6 +31,7 @@ DEFAULTS: Dict[str, Any] = {
     "a1111_url": "",
     "allow_integrated_gpu": False,
     "lan_auth_enabled": True,
+    "allow_remote_image_admin": True,
     # Server model-finder AI assistant
     "assistant_mode": "local",
     "assistant_provider": "openrouter",

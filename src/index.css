@@ -102,8 +102,27 @@ select {
 :root[data-pixel-ui='true'] .rounded-xl,
 :root[data-pixel-ui='true'] .rounded-2xl,
 :root[data-pixel-ui='true'] .rounded-3xl,
-:root[data-pixel-ui='true'] .rounded-full {
+:root[data-pixel-ui='true'] .rounded-full,
+:root[data-pixel-ui='true'] .ui-card-radius,
+:root[data-pixel-ui='true'] .ui-surface-radius,
+:root[data-pixel-ui='true'] .ui-control-radius {
   border-radius: 0px;
+}
+
+:root[data-pixel-ui='false'] .ui-card-radius,
+:root[data-pixel-ui='false'] .rounded-2xl {
+  border-radius: var(--ui-radius, 12px);
+}
+
+:root[data-pixel-ui='false'] .ui-surface-radius,
+:root[data-pixel-ui='false'] .rounded-xl {
+  border-radius: var(--ui-radius, 12px);
+}
+
+:root[data-pixel-ui='false'] .ui-control-radius,
+:root[data-pixel-ui='false'] .rounded-lg,
+:root[data-pixel-ui='false'] .rounded-md {
+  border-radius: var(--ui-control-radius, 8px);
 }
 
 :root[data-pixel-ui='true'] svg {

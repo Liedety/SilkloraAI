@@ -36,7 +36,7 @@ export const LorebookPicker: React.FC<LorebookPickerProps> = ({
   };
 
   return (
-    <div className="p-3.5 bg-silk-900 border hairline-border space-y-2.5">
+    <div className="p-3.5 ui-card-radius bg-silk-900 border hairline-border space-y-2.5">
       <div className="flex items-center gap-2 text-xs font-medium text-[#ededee]">
         <BookOpen className="w-3.5 h-3.5 text-silk-400 shrink-0" strokeWidth={1.6} />
         <span>{title || t.lorebooksAttachedTitle}</span>
@@ -51,7 +51,7 @@ export const LorebookPicker: React.FC<LorebookPickerProps> = ({
       </p>
 
       {books.length === 0 ? (
-        <p className="text-[11px] text-silk-500 border hairline-border bg-silk-950 px-3 py-2">
+        <p className="text-[11px] ui-control-radius text-silk-500 border hairline-border bg-silk-950 px-3 py-2">
           {t.lorebooksNoneCreated}
         </p>
       ) : (
@@ -64,7 +64,7 @@ export const LorebookPicker: React.FC<LorebookPickerProps> = ({
                 key={b.id}
                 type="button"
                 onClick={() => toggle(b.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 border text-xs font-medium transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 ui-control-radius border text-xs font-medium transition-colors ${
                   active
                     ? 'bg-silk-850 border-white/30 text-[#ededee]'
                     : 'bg-silk-950 hairline-border text-silk-400 hover:text-[#ededee]'

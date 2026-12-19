@@ -615,13 +615,11 @@ test('proportional Cyrillic pixel font stack uses Tiny5 with unicode-range and z
     'Tiny5 Cyrillic woff2 font file must exist'
   );
 
-  const sceneHelpSrc = fs.readFileSync(path.resolve('src/components/SceneHelp.tsx'), 'utf-8');
+  const appDialogSrc = fs.readFileSync(path.resolve('src/components/AppDialog.tsx'), 'utf-8');
   const emojiRegex = /\p{Extended_Pictographic}/u;
-  assert.equal(emojiRegex.test(sceneHelpSrc), false, 'SceneHelp.tsx must contain zero emojis');
-  assert.equal(/\bbeta\b/i.test(sceneHelpSrc), false, 'SceneHelp.tsx must not contain the word beta');
-  assert.match(sceneHelpSrc, /createPortal/, 'SceneHelp modals must render via createPortal to avoid CSS transform clipping');
-  assert.match(sceneHelpSrc, /loraTrigger/, 'SceneHelp must cover loraTrigger');
-  assert.match(sceneHelpSrc, /loraStrength/, 'SceneHelp must cover loraStrength');
+  assert.equal(emojiRegex.test(appDialogSrc), false, 'AppDialog.tsx must contain zero emojis');
+  assert.equal(/\bbeta\b/i.test(appDialogSrc), false, 'AppDialog.tsx must not contain the word beta');
+  assert.match(appDialogSrc, /createPortal/, 'AppDialog must render via createPortal to avoid CSS transform clipping');
 
   const chatSettingsSrc = fs.readFileSync(path.resolve('src/views/ChatSettingsModal.tsx'), 'utf-8');
   assert.equal(/handlePruneMemories|Очистить лишнее/.test(chatSettingsSrc), false, 'Memory pruning must run automatically without manual UI buttons');
@@ -1002,15 +1000,8 @@ test('unusual / non-human characters, diverse art styles, LoRA architecture comp
   assert.equal(/extra limbs/i.test(plan.negativePrompt), false, 'Negative prompt must not suppress fantasy wings/tails via extra limbs');
   assert.equal(/comic panel/i.test(plan.negativePrompt), false, 'Negative prompt must omit comic panel when graphic novel/comic style is chosen');
 
-  // 3) SceneHelp.tsx covers Base Model vs LoRA, SDXL/Illustrious/Pony, Flux, Chroma/Kroma, and local .safetensors training
-  const helpSrc = fs.readFileSync(path.resolve('src/components/SceneHelp.tsx'), 'utf-8');
-  assert.match(helpSrc, /loraTrain/);
-  assert.match(helpSrc, /Illustrious/);
-  assert.match(helpSrc, /Pony/);
-  assert.match(helpSrc, /Chroma/);
-  assert.match(helpSrc, /Kroma/);
-  assert.match(helpSrc, /\.safetensors/);
-  assert.match(helpSrc, /\.gguf/);
+  // 3) SceneHelp was removed per user request
+  assert.equal(fs.existsSync(path.resolve('src/components/SceneHelp.tsx')), false);
 });
 
 test('progress bar helpers, symmetric LoRA variant compatibility, skippedLoras propagation, and UI zero-emoji / zero-beta rules', async () => {
@@ -1150,9 +1141,11 @@ test('progress bar helpers, symmetric LoRA variant compatibility, skippedLoras p
   const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
   for (const rel of [
     'src/components/ActivityProgressBar.tsx',
-    'src/components/SceneHelp.tsx',
+    'src/components/AppDialog.tsx',
+    'src/components/AutopilotLogPanel.tsx',
     'src/components/ContextRing.tsx',
     'src/components/LorebookPicker.tsx',
+    'src/views/chat/SceneStateTrackerModal.tsx',
     'src/utils/activityTimer.ts',
     'src/utils/themePersistence.ts',
     'src/utils/relationships.ts',
@@ -1162,11 +1155,13 @@ test('progress bar helpers, symmetric LoRA variant compatibility, skippedLoras p
     'src/views/ChatSettingsModal.tsx',
     'src/views/CharactersView.tsx',
     'src/views/characters/CharacterGeneratorModal.tsx',
+    'src/views/characters/AutoCharacterScenesCard.tsx',
     'src/views/GroupsView.tsx',
     'src/views/LorebooksView.tsx',
     'src/views/lorebooks/LorebookEntryModal.tsx',
     'src/views/SettingsView.tsx',
     'src/views/settings/StorageAndBackupPanel.tsx',
+    'src/views/settings/AutoImageConsoleCard.tsx',
     'src/App.tsx',
   ]) {
     const content = fs.readFileSync(path.resolve(rel), 'utf-8');
@@ -1470,6 +1465,64 @@ test('themePersistence: prevents message appearance reset on chat entry when use
   assert.equal(cssVars.get('--chat-line-height'), '1.8');
   assert.equal(cssVars.get('--theme-action'), '#c98895');
   assert.equal(attrs.get('data-font'), 'pixel');
+});
+
+test('buildScenePromptPlan front-loads specific hand/object actions and guards hand visibility', () => {
+  const ch = makeChar('c-fox', 'Алиса', {
+    enabled: true,
+    mode: 'reference',
+    appearancePrompt: 'long auburn hair, emerald eyes, fox ears, fluffy tail, freckles across cheeks, detailed lace dress',
+  });
+  const state = mergeSceneState(
+    undefined,
+    {
+      locationChanged: true,
+      locationName: 'Library',
+      visualAnchor: 'tall wooden bookshelves filled with antique leather books, crimson velvet curtains, arched stained glass window',
+      lighting: 'warm candlelit desk lamp',
+      actors: [
+        {
+          name: 'Алиса',
+          clothing: 'burgundy velvet cloak over cream blouse',
+          poseOrAction: 'holding up a small glowing brass key in right hand toward viewer',
+          expression: 'mischievous grin',
+          positionInScene: 'foreground center',
+        },
+      ],
+      props: ['small glowing brass key held in right hand'],
+      cameraFraming: 'medium close-up shot framing upper body and both hands clearly visible',
+    },
+    [ch],
+    '',
+    1000
+  );
+  const plan = buildScenePromptPlan({
+    analysis: {
+      sceneState: state,
+      cameraFraming: 'medium close-up shot framing upper body and both hands clearly visible',
+      compositionPrompt: 'Alisa holds up a small glowing brass key toward the viewer',
+    },
+    characters: [ch],
+  });
+
+  const actionIdx = plan.prompt.indexOf('holding up a small glowing brass key');
+  const settingIdx = plan.prompt.indexOf('consistent setting:');
+  assert.ok(actionIdx > 0 && actionIdx < settingIdx, 'Action must appear before background setting anchor');
+  assert.match(plan.prompt, /hands and active object clearly visible in frame/);
+  assert.match(plan.negativePrompt, /cropped hands, hidden hands, obstructed object/);
+
+  // Extreme close-up of eyes must NOT inject hand-visibility constraints
+  const eyePlan = buildScenePromptPlan({
+    analysis: {
+      sceneState: state,
+      cameraFraming: 'extreme close-up shot focusing on eyes and facial expression',
+      compositionPrompt: 'Alisa smiling softly',
+    },
+    characters: [ch],
+  });
+  assert.equal(/cropped hands/i.test(eyePlan.negativePrompt), false);
+
+  assert.match(translateCameraAngleToEnglish('крупно руки'), /hands and held object/i);
 });
 
 

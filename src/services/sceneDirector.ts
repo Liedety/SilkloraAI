@@ -30,6 +30,16 @@ export interface BuiltScenePromptPlan {
 const BASE_NEGATIVE_PROMPT =
   'text, speech bubble, watermark, signature, split screen, collage, lowres, blurry, bad anatomy, deformed hands, mutated fingers, extra digits, duplicate face, fused bodies, merged characters, out of frame';
 
+const GENERIC_POSE_RE = /^(?:standing naturally(?: in scene)?|sitting naturally|in scene|idle|neutral|composed)$/i;
+const HAND_OBJECT_ACTION_RE =
+  /\b(?:hold|holding|holds|show|showing|shows|point|pointing|points|offer|offering|offers|extend|extending|reach|reaching|grab|grabbing|grip|gripping|pass|passing|hand|handing|wave|waving|touch|touching|open|opening|close|closing|lift|lifting|raise|raising|carry|carrying|pour|pouring|drink|drinking|eat|eating|read|reading|write|writing|type|typing|pull|pulling|push|pushing|present|presenting|finger|fingers|thumb|palm|hand|hands|key|ring|phone|cup|mug|glass|book|map|letter|scroll|card|coin|blade|sword|gun|wand|flower|vial|bottle|box|lantern)\b/i;
+const NO_HANDS_FRAMING_RE = /\b(?:extreme\s+close[- ]?up|eyes\s+only|from\s+behind|back\s+view|silhouette)\b/i;
+
+function isSpecificPoseAction(pose?: string): boolean {
+  const clean = (pose || '').trim();
+  return clean.length >= 8 && !GENERIC_POSE_RE.test(clean);
+}
+
 /**
  * Combines the analyzed SceneState with each character's configured reference photos / appearance
  * or trained LoRA adapter into a cohesive generation plan, strictly excluding SVG placeholder avatars.
@@ -156,10 +166,31 @@ export function buildScenePromptPlan(params: {
   const resolvedStyle =
     uniqueStyles.join(', ') ||
     'cinematic high-detail storytelling illustration, cohesive lighting, sharp focus';
+  const resolvedFraming = cameraFraming || perspective;
+  const focalActions: string[] = [];
+  let hasHandObjectAction = false;
+  for (const actor of sceneState.actors) {
+    const pose = (actor.poseOrAction || '').trim();
+    if (!isSpecificPoseAction(pose)) continue;
+    if (HAND_OBJECT_ACTION_RE.test(pose)) hasHandObjectAction = true;
+    const matchedCard = characters.find((c) => c.id === actor.characterId || actorNamesMatch(c.name, actor.name));
+    const display = matchedCard
+      ? transliterateCyrillicToLatin(matchedCard.name) || matchedCard.name
+      : transliterateCyrillicToLatin(actor.name) || actor.name;
+    focalActions.push(`${display} ${pose}`);
+  }
+  if (!hasHandObjectAction && compositionPrompt && HAND_OBJECT_ACTION_RE.test(compositionPrompt)) {
+    hasHandObjectAction = true;
+  }
+  const emphasizeHandsVisible = hasHandObjectAction && !NO_HANDS_FRAMING_RE.test(resolvedFraming);
+
   const wantsComicStyle = /\b(?:comic|manga|graphic\s+novel|webtoon)\b/i.test(resolvedStyle);
-  const negativePrompt = wantsComicStyle
-    ? BASE_NEGATIVE_PROMPT
-    : `comic panel, ${BASE_NEGATIVE_PROMPT}`;
+  const negativeParts = [
+    wantsComicStyle ? '' : 'comic panel',
+    emphasizeHandsVisible ? 'cropped hands, hidden hands, obstructed object' : '',
+    BASE_NEGATIVE_PROMPT,
+  ].filter(Boolean);
+  const negativePrompt = negativeParts.join(', ');
 
   if (customPromptOverride?.trim()) {
     return {
@@ -176,9 +207,13 @@ export function buildScenePromptPlan(params: {
       ? `${actorDescriptions.length} distinct separate individuals in frame with separate bodies and distinct features`
       : '';
 
+  // Front-load concrete action/pose & hand visibility inside CLIP's first 75 tokens
+  // so small gestures and held/shown objects aren't buried behind room walls and long outfits.
   const promptSegments = [
     resolvedStyle,
     cameraFraming,
+    focalActions.length > 0 ? focalActions.join('; ') : '',
+    emphasizeHandsVisible ? 'hands and active object clearly visible in frame' : '',
     multiSubjectSeparation,
     actorDescriptions.join('; '),
     compositionPrompt,
@@ -239,6 +274,7 @@ export async function executeSceneGenerationPipeline(params: {
   perspective: string;
   settings?: AppSettings;
   activeApiKey?: ApiKeyConfig;
+  sceneImageApiKey?: ApiKeyConfig;
   customPromptOverride?: string;
   skipAnalysis?: boolean;
   forceReanalyze?: boolean;
@@ -257,6 +293,7 @@ export async function executeSceneGenerationPipeline(params: {
     perspective,
     settings,
     activeApiKey,
+    sceneImageApiKey,
     customPromptOverride,
     skipAnalysis = false,
     forceReanalyze = false,
@@ -338,7 +375,7 @@ export async function executeSceneGenerationPipeline(params: {
   onStage?.({ stage: 'generating', progress: 18 });
   const generation = await generateSceneImage({
     settings,
-    activeApiKey,
+    activeApiKey: sceneImageApiKey || activeApiKey,
     prompt: plan.prompt,
     negativePrompt: plan.negativePrompt,
     aspectRatio: settings?.sceneAspectRatio || 'portrait',

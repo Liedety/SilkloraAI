@@ -337,6 +337,7 @@ export interface AppSettings {
   textModel: string;
   visionModel: string;
   sceneImageModel?: string;
+  sceneImageApiKeyId?: string;
   sceneAspectRatio?: 'portrait' | 'landscape' | 'square';
   textStyleId: string;
   theme: ThemeConfig;
@@ -351,6 +352,12 @@ export interface AppSettings {
   localHubUrl?: string;
   localHubKey?: string;
   showContextIndicator?: boolean;
+  /** Let the mobile AI automatically manage local hub scene models, companions, settings, and LoRA training. */
+  autoImageManager?: boolean;
+  /** Require OK/Cancel confirmation before heavy autopilot actions (downloads >1 GB, installs, LoRA training, deletes). */
+  autoImageConfirmActions?: boolean;
+  /** Optional default visual style preference used by the AI image manager. */
+  autoImageStyleHint?: string;
   /** Automatically check GitHub Releases for app updates on startup. */
   autoCheckUpdates?: boolean;
   /** Timestamp of the last GitHub update check. */

@@ -48,6 +48,7 @@ const ANGLE_TRANSLATIONS: Array<[RegExp, string]> = [
   [/(?:средн\p{L}*\s+план|по\s+пояс|medium\s+shot|waist[- ]?up)/iu, 'balanced waist-up cinematic medium shot'],
   [/(?:голландск\p{L}*\s+угол|наклон\p{L}*\s+камер\p{L}*|dutch\s+angle)/iu, 'dynamic tilted dutch-angle framing'],
   [/(?:макро|детал\p{L}*\s+крупн\p{L}*|macro\s+shot)/iu, 'detailed cinematic macro shot'],
+  [/(?:рук\p{L}*\s+крупн\p{L}*|крупн\p{L}*\s+рук\p{L}*|что\s+держит|close[- ]?up\s+of\s+hands?)/iu, 'detailed close-up focusing on hands and held object, shallow depth of field'],
   [/(?:силуэт|против\s+света|контровой\s+свет|backlit|silhouette)/iu, 'dramatic backlit rim-lit silhouette'],
   [/(?:боке|размыт\p{L}*\s+фон|bokeh|shallow\s+dof)/iu, 'creamy bokeh shallow depth of field'],
   [/(?:у\s+окн\p{L}*|возле\s+окн\p{L}*|by\s+the\s+window)/iu, 'framed beside the window'],
@@ -370,13 +371,22 @@ export async function analyzeAndUpdateSceneState(params: {
   const { apiKeyConfig, textModel, isLocal } = getComponentAiConfig(settings, activeApiKey, 'sceneAnalysis');
   const lastMsgId = latestDialogueMessageId(messages);
 
-  const recentTranscript = messages
-    .filter((m) => m.senderId !== 'scene-director')
+  const dialogueMessages = messages.filter((m) => m.senderId !== 'scene-director');
+  const recentTranscript = dialogueMessages
     .slice(-12)
     .map((m) => {
       const txt = m.variants?.[m.activeVariantIndex]?.text || '';
       if (!txt.trim()) return '';
       return `${m.senderName}: ${txt.slice(0, 600)}`;
+    })
+    .filter(Boolean)
+    .join('\n');
+  const latestBeat = dialogueMessages
+    .slice(-2)
+    .map((m) => {
+      const txt = m.variants?.[m.activeVariantIndex]?.text || '';
+      if (!txt.trim()) return '';
+      return `${m.senderName}: ${txt.slice(0, 800)}`;
     })
     .filter(Boolean)
     .join('\n');
@@ -444,10 +454,10 @@ export async function analyzeAndUpdateSceneState(params: {
     '  "visualAnchor": string, // Detailed static architecture, room layout, wall colors, furniture, background objects in English (25-45 words). Preserve previous visualAnchor unless locationChanged=true!',
     '  "lighting": string, // Color temperature, light sources, shadows',
     '  "weatherOrAtmosphere": string,',
-    '  "actors": [ { "name": string, "appearance": string, "clothing": string, "poseOrAction": string, "expression": string, "positionInScene": string } ], // Keep "name" matching the exact character/user sheet name; set "appearance" to concise English physical traits (preserve exact non-human/furry/anthro/fantasy/cyborg species & anatomy first — e.g. anthropomorphic wolf, muzzle, fur/scales, horns, wings, tail, pointed ears, cybernetics — plus gender/build, hair, eyes, key markings from sheet, 10-24 words)',
-    '  "props": [ string ], // Active items currently held or on nearby table/surfaces',
-    '  "cameraFraming": string, // Honor the requested perspective/angle in English',
-    '  "compositionPrompt": string // Cohesive English description (35-65 words) of character actions, interaction, clothes, props, and mood WITHOUT hardcoding a conflicting camera angle so cameraFraming can shift cleanly.',
+    '  "actors": [ { "name": string, "appearance": string, "clothing": string, "poseOrAction": string, "expression": string, "positionInScene": string } ], // Keep "name" matching the exact character/user sheet name; set "appearance" to concise English physical traits (preserve exact non-human/furry/anthro/fantasy/cyborg species & anatomy first — e.g. anthropomorphic wolf, muzzle, fur/scales, horns, wings, tail, pointed ears, cybernetics — plus gender/build, hair, eyes, key markings from sheet, 10-24 words). For "poseOrAction", describe CONCRETE VISIBLE body & hand mechanics from the IMMEDIATE LATEST MOMENT: WHICH hand (left/right/both), EXACT gesture (holding up, pointing index finger at, offering, gripping, waving, touching, pulling out, showing toward viewer), EXACT object with size/color/shape, WHERE it sits relative to body/camera, and WHERE the character is looking. Never use vague verbs like "reacting", "explaining", "talking", or "gesturing"!',
+    '  "props": [ string ], // Active items currently HELD or SHOWN first (with brief color/size/shape traits), then nearby table/surface props',
+    '  "cameraFraming": string, // Honor the requested perspective/angle in English. If no explicit incompatible angle is requested and the latest moment includes a small hand action, gesture, or held/shown object, choose a framing that keeps both hands and the active object clearly visible in foreground/center (e.g. "medium close-up shot framing upper body and hands clearly visible, focus on held object and gesture")!',
+    '  "compositionPrompt": string // Cohesive English description (35-65 words) starting DIRECTLY with the exact foreground physical action and hand/object interaction from the latest moment, then clothes, props, and mood WITHOUT hardcoding a conflicting camera angle.',
     '}',
   ].join('\n');
 
@@ -463,6 +473,9 @@ export async function analyzeAndUpdateSceneState(params: {
     session.rollingSummary ? `Story summary so far:\n${session.rollingSummary.slice(0, 700)}` : '',
     `Previous locked scene state:\n${prevStateJson}`,
     `Recent messages (translate all visual details into clean English for image generation):\n${recentTranscript}`,
+    latestBeat
+      ? `IMMEDIATE LATEST MOMENT (highest priority — capture every concrete pose, hand gesture, finger/arm position, gaze, and held/shown object right now):\n${latestBeat}`
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -472,7 +485,7 @@ export async function analyzeAndUpdateSceneState(params: {
     apiKeyConfig,
     model: textModel,
     temperature: 0.25,
-    maxTokens: 640,
+    maxTokens: 760,
     includeReasoning: false,
     signal,
     messages: [

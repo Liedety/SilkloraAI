@@ -263,6 +263,8 @@ export function applyThemeToDocument(
   root.style.setProperty('--bubble-user-bg', hexToRgba(theme.bubbleUserBg, theme.bubbleOpacity));
   root.style.setProperty('--bubble-bot-bg', hexToRgba(theme.bubbleBotBg, theme.bubbleOpacity));
   root.style.setProperty('--bubble-radius', `${theme.bubbleRadius}px`);
+  root.style.setProperty('--ui-radius', `${theme.bubbleRadius}px`);
+  root.style.setProperty('--ui-control-radius', `${Math.min(12, theme.bubbleRadius)}px`);
   root.style.setProperty('--bubble-opacity', String(theme.bubbleOpacity));
   root.style.setProperty('--chat-font-size', `${theme.fontSize}px`);
   root.style.setProperty('--chat-line-height', String(lineHeightNumeric(theme.lineHeight)));
