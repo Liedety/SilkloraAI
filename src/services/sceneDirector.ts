@@ -274,6 +274,7 @@ export async function executeSceneGenerationPipeline(params: {
   perspective: string;
   settings?: AppSettings;
   activeApiKey?: ApiKeyConfig;
+  sceneImageApiKey?: ApiKeyConfig;
   customPromptOverride?: string;
   skipAnalysis?: boolean;
   forceReanalyze?: boolean;
@@ -292,6 +293,7 @@ export async function executeSceneGenerationPipeline(params: {
     perspective,
     settings,
     activeApiKey,
+    sceneImageApiKey,
     customPromptOverride,
     skipAnalysis = false,
     forceReanalyze = false,
@@ -373,7 +375,7 @@ export async function executeSceneGenerationPipeline(params: {
   onStage?.({ stage: 'generating', progress: 18 });
   const generation = await generateSceneImage({
     settings,
-    activeApiKey,
+    activeApiKey: sceneImageApiKey || activeApiKey,
     prompt: plan.prompt,
     negativePrompt: plan.negativePrompt,
     aspectRatio: settings?.sceneAspectRatio || 'portrait',

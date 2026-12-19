@@ -98,15 +98,17 @@ import { ChatOverlays } from './chat/ChatOverlays';
 import { AvatarImage } from '../components/AvatarImage';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AutopilotLogPanel } from '../components/AutopilotLogPanel';
+import { appConfirm, appToast } from '../components/AppDialog';
+import { SceneStateTrackerModal } from './chat/SceneStateTrackerModal';
 import { ContextRing } from '../components/ContextRing';
 import {
   assessSceneHubReadiness,
   fetchHubAdminState,
+  resolveSceneImageApiKey,
   runImageAutopilot,
   type AutopilotConfirmationRequest,
   type AutopilotStepEntry,
 } from '../services/ai';
-import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
 import { resolveModelContextWindow } from '../services/ai/modelContext';
 import { activateEntries, collectActiveLorebooks } from '../services/lorebook/engine';
 import {
@@ -166,6 +168,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   );
   const allCharacters = useLiveQuery(() => db.characters.toArray()) || [];
   const settings = useLiveQuery(() => db.settings.get('default'));
+  const allApiKeys = useLiveQuery(() => db.apiKeys.toArray()) || [];
   const activeApiKey = useLiveQuery(() => db.apiKeys.filter((k) => k.isActive).first());
   const { apiKeyConfig: effectiveApiKey, textModel: effectiveModel, isLocal } = getEffectiveAiConfig(settings, activeApiKey);
 
@@ -398,7 +401,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [lightboxAsset, setLightboxAsset] = useState<{ asset: SceneAsset; msgId: string } | null>(null);
   const [angleInputMsgId, setAngleInputMsgId] = useState<string | null>(null);
   const [angleInputText, setAngleInputText] = useState('');
-  const [showSceneGuide, setShowSceneGuide] = useState(false);
+  const [showSceneTracker, setShowSceneTracker] = useState(false);
   const [preflightRunning, setPreflightRunning] = useState(false);
   const [preflightSteps, setPreflightSteps] = useState<AutopilotStepEntry[]>([]);
   const [preflightSummary, setPreflightSummary] = useState<string | null>(null);
@@ -601,7 +604,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   ) => {
     if (!session) return;
     if (!effectiveApiKey || (!effectiveApiKey.key.trim() && !isLocal)) {
-      alert(language === 'ru' ? 'Пожалуйста, настройте подключение к ИИ в Настройках.' : 'Please configure AI connection in Settings.');
+      appToast(language === 'ru' ? 'Пожалуйста, настройте подключение к ИИ в Настройках.' : 'Please configure AI connection in Settings.', 'info');
       return;
     }
 
@@ -826,6 +829,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
             ? groupMembers.filter((c) => c.id !== speaker.id && c.id !== userPersona?.id).map((c) => c.name)
             : undefined,
           sceneState: activeChat.sceneState,
+          thoughtsEnabled: activeChat.thoughtsEnabled === true,
+          styleName: textStyleToUse?.name,
+          styleInstruction: textStyleToUse?.instruction,
+          chatDirectives: activeChat.chatDirectives,
+          strictLanguage: true,
           mentionedNames: type === 'group'
             ? groupMembers
                 .filter((c) => c.id !== speaker.id && c.id !== userPersona?.id)
@@ -989,7 +997,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
           try {
             if (!completed || !completed.trim()) {
-              alert(language === 'ru' ? 'Модель вернула пустой ответ. Проверьте лимиты модели или повторите попытку.' : 'Model returned an empty response. Please try again.');
+              appToast(language === 'ru' ? 'Модель вернула пустой ответ. Проверьте лимиты модели или повторите попытку.' : 'Model returned an empty response. Please try again.', 'info');
               return;
             }
 
@@ -1147,13 +1155,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
           setIsGenerating(false);
           abortControllerRef.current = null;
           if (!abortController.signal.aborted) {
-            alert((language === 'ru' ? 'Ошибка генерации: ' : 'Generation Error: ') + err.message);
+            appToast((language === 'ru' ? 'Ошибка генерации: ' : 'Generation Error: ') + err.message, 'error');
           }
         },
       });
     } catch (err: any) {
       if (!abortController.signal.aborted) {
-        alert((language === 'ru' ? 'Ошибка запуска генерации: ' : 'Failed to generate: ') + (err?.message || err));
+        appToast((language === 'ru' ? 'Ошибка запуска генерации: ' : 'Failed to generate: ') + (err?.message || err), 'error');
       }
     } finally {
       setRestoringLlmNotice(false);
@@ -1187,14 +1195,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const freshSettings = await db.settings.get('default');
     const effSettings = freshSettings || settings;
     const analysisCfg = getComponentAiConfig(effSettings, activeApiKey, 'sceneAnalysis');
-    const imageCfg = getComponentAiConfig(effSettings, activeApiKey, 'sceneImage');
+    const sceneImgApiKey = resolveSceneImageApiKey(effSettings, activeApiKey, allApiKeys);
+    const imageCfg = getComponentAiConfig(effSettings, sceneImgApiKey, 'sceneImage');
 
     if (!options?.skipAnalysis && !analysisCfg.isLocal && !analysisCfg.apiKeyConfig?.key?.trim()) {
-      alert(language === 'ru' ? 'Настройте ИИ для анализа сцен в Настройках.' : 'Please configure AI connection for Scene Director in Settings.');
+      appToast(language === 'ru' ? 'Настройте ИИ для анализа сцен в Настройках.' : 'Please configure AI connection for Scene Director in Settings.', 'info');
       return;
     }
     if (!imageCfg.isLocal && !imageCfg.apiKeyConfig?.key?.trim()) {
-      alert(language === 'ru' ? 'Настройте ИИ для генерации изображений в Настройках.' : 'Please configure AI or Local Hub for Scene Images in Settings.');
+      appToast(language === 'ru' ? 'Настройте ИИ для генерации изображений в Настройках.' : 'Please configure AI or Local Hub for Scene Images in Settings.', 'info');
       return;
     }
 
@@ -1208,7 +1217,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     if (sceneCharacters.length === 0) {
       if (type === 'group') {
-        alert(t.sceneGroupNoEnabled);
+        appToast(t.sceneGroupNoEnabled, 'info');
       }
       return;
     }
@@ -1299,7 +1308,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }
             if (!pfRes.ok) {
               if (pfRes.summary && !pfRes.cancelled) {
-                alert(pfRes.summary);
+                appToast(pfRes.summary, 'error');
               }
               setIsGeneratingScene(false);
               return;
@@ -1324,6 +1333,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         perspective: options?.perspective || '',
         settings: effSettings,
         activeApiKey,
+        sceneImageApiKey: sceneImgApiKey,
         skipAnalysis: options?.skipAnalysis,
         customPromptOverride: options?.customPromptOverride,
         seed: options?.seed,
@@ -1433,13 +1443,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const rawErr = String(err?.message || err || '');
         const missMatch = rawErr.match(/Model '([^']+)' \([^)]+\) is missing required companion files[^:]*:\s*([^.]+)/i);
         if (missMatch) {
-          alert(
+          appToast(
             `${t.sceneFailedPrefix}${t.sceneErrMissingCompanions
               .replace('{model}', missMatch[1])
-              .replace('{roles}', missMatch[2].trim())}`
+              .replace('{roles}', missMatch[2].trim())}`,
+            'error'
           );
         } else {
-          alert(`${t.sceneFailedPrefix}${rawErr}`);
+          appToast(`${t.sceneFailedPrefix}${rawErr}`, 'error');
         }
       }
     } finally {
@@ -1707,7 +1718,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     const ghostCfg = getComponentAiConfig(settings, activeApiKey, 'ghostwriter');
     const ghostKey = ghostCfg.apiKeyConfig;
     if (!ghostKey || (!ghostKey.key?.trim() && !ghostCfg.isLocal)) {
-      alert(language === 'ru' ? 'Сначала настройте подключение к ИИ в настройках' : 'Please configure AI connection in settings first');
+      appToast(language === 'ru' ? 'Сначала настройте подключение к ИИ в настройках' : 'Please configure AI connection in settings first', 'info');
       return;
     }
     const controller = new AbortController();
@@ -1745,10 +1756,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       );
       setWandPreview(suggested.trim());
       if (!suggested.trim() && !controller.signal.aborted) {
-        alert(language === 'ru' ? 'Модель вернула пустой ответ. Попробуйте еще раз.' : 'Model returned empty suggestion. Please try again.');
+        appToast(language === 'ru' ? 'Модель вернула пустой ответ. Попробуйте еще раз.' : 'Model returned empty suggestion. Please try again.', 'info');
       }
     } catch (err: any) {
-      alert((language === 'ru' ? 'Ошибка подсказки реплики: ' : 'Ghostwriter failed: ') + err.message);
+      appToast((language === 'ru' ? 'Ошибка подсказки реплики: ' : 'Ghostwriter failed: ') + err.message, 'error');
     } finally {
       wandAbortRef.current = null;
       setIsWandGenerating(false);
@@ -1808,7 +1819,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         return;
       }
       if (!effectiveApiKey || (!effectiveApiKey.key.trim() && !isLocal)) {
-        alert(language === 'ru' ? 'Требуется подключение к ИИ для генерации сводки.' : 'AI connection required for summary.');
+        appToast(language === 'ru' ? 'Требуется подключение к ИИ для генерации сводки.' : 'AI connection required for summary.', 'info');
         return;
       }
       setSummaryStartedAt(Date.now());
@@ -1834,8 +1845,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setShowSettingsModal(true);
     } else if (cmd === '/action') {
       setInputText('*action* ');
+    } else if (cmd === '/state') {
+      setInputText('');
+      setShowSceneTracker(true);
     } else if (cmd === '/reset') {
-      if (window.confirm(language === 'ru' ? 'Очистить сообщения и не зафиксированные воспоминания в этой сессии?' : 'Clear messages and unpinned memories in this chat session?')) {
+      if (await appConfirm(language === 'ru' ? 'Очистить сообщения и не зафиксированные воспоминания в этой сессии?' : 'Clear messages and unpinned memories in this chat session?', { danger: true })) {
         if (session) {
           await db.messages.where('chatId').equals(session.id).delete();
           await db.sceneAssets.where('chatId').equals(session.id).delete().catch(() => {});
@@ -2040,11 +2054,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <Camera className="w-3.5 h-3.5 theme-accent-text shrink-0" strokeWidth={1.6} />
                         <span className="text-xs font-medium text-[#ededee] truncate">{sceneTitle}</span>
-                        <SceneHelpButton
-                          topic="sceneCard"
-                          language={language}
-                          onOpenGuide={() => setShowSceneGuide(true)}
-                        />
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {assetIds.length > 1 && (
@@ -2069,26 +2078,19 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           </div>
                         )}
                         {session?.sceneState && (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={handleToggleSceneAnchorPin}
-                              className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
-                                isPinned
-                                  ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/30'
-                                  : 'bg-silk-850 hairline-border text-silk-400 hover:text-[#ededee]'
-                              }`}
-                              title={isPinned ? t.sceneUnpinAnchorBtn : t.scenePinAnchorBtn}
-                            >
-                              {isPinned ? <Pin className="w-3 h-3" strokeWidth={1.6} /> : <PinOff className="w-3 h-3" strokeWidth={1.6} />}
-                              <span>{isPinned ? t.sceneAnchorPinnedBadge : t.scenePinAnchorBtn}</span>
-                            </button>
-                            <SceneHelpButton
-                              topic="locationAnchor"
-                              language={language}
-                              onOpenGuide={() => setShowSceneGuide(true)}
-                            />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={handleToggleSceneAnchorPin}
+                            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                              isPinned
+                                ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/30'
+                                : 'bg-silk-850 hairline-border text-silk-400 hover:text-[#ededee]'
+                            }`}
+                            title={isPinned ? t.sceneUnpinAnchorBtn : t.scenePinAnchorBtn}
+                          >
+                            {isPinned ? <Pin className="w-3 h-3" strokeWidth={1.6} /> : <PinOff className="w-3 h-3" strokeWidth={1.6} />}
+                            <span>{isPinned ? t.sceneAnchorPinnedBadge : t.scenePinAnchorBtn}</span>
+                          </button>
                         )}
                       </div>
                     </div>
@@ -2793,6 +2795,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <span className="text-silk-400 text-xs truncate">{t.cmdMemory}</span>
               </button>
             )}
+            {matchingSlashCommands.includes('/state') && (
+              <button
+                onClick={() => handleSelectSlashCommand('/state')}
+                type="button"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 hover:bg-silk-850 text-left text-[#ededee]"
+              >
+                <span className="w-20 shrink-0 font-mono font-medium" style={{ color: 'var(--theme-accent-light)' }}>/state</span>
+                <span className="text-silk-400 text-xs truncate">{t.cmdState}</span>
+              </button>
+            )}
             {matchingSlashCommands.includes('/reset') && (
               <button
                 onClick={() => handleSelectSlashCommand('/reset')}
@@ -3063,11 +3075,25 @@ export const ChatView: React.FC<ChatViewProps> = ({
         onCloseLightbox={() => setLightboxAsset(null)}
       />
 
-      <SceneGuideModal
-        isOpen={showSceneGuide}
-        onClose={() => setShowSceneGuide(false)}
-        language={language}
-      />
+      {session && (
+        <SceneStateTrackerModal
+          isOpen={showSceneTracker}
+          onClose={() => setShowSceneTracker(false)}
+          language={language}
+          initialState={session.sceneState}
+          characters={
+            type === 'group'
+              ? allCharacters.filter((c) => group?.characterIds.includes(c.id))
+              : character
+                ? [character]
+                : []
+          }
+          onSave={async (nextState) => {
+            await db.chats.update(session.id, { sceneState: nextState });
+            appToast(t.sceneTrackerSaved, 'success');
+          }}
+        />
+      )}
 
       {(preflightRunning || preflightConfirm) &&
         typeof document !== 'undefined' &&

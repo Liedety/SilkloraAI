@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Camera, Cpu, Upload, X } from 'lucide-react';
 import { AutopilotLogPanel } from '../../components/AutopilotLogPanel';
+import { appToast } from '../../components/AppDialog';
 import { translations } from '../../i18n';
 import type { ApiKeyConfig, AppSettings, CharacterImageGenConfig, Language } from '../../types';
 import {
@@ -59,14 +60,14 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
   const handlePrepare = async () => {
     if (running) return;
     if (!settings?.localHubUrl?.trim()) {
-      alert(t.autoImgNoLocalHubUrl);
+      appToast(t.autoImgNoLocalHubUrl, 'info');
       return;
     }
 
     const mode = imageGen.mode === 'lora' ? 'lora' : 'reference';
     const hasPhoto = (imageGen.referenceImages || []).some((u) => isRasterImageDataUrl(u)) || isRasterImageDataUrl(avatar);
     if (mode === 'lora' && !hasPhoto) {
-      alert(t.autoImgNoPhotosHint);
+      appToast(t.autoImgNoPhotosHint, 'info');
       return;
     }
 
@@ -129,7 +130,7 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
   };
 
   return (
-    <div className="p-4 bg-silk-900 border hairline-border space-y-4">
+    <div className="p-4 ui-card-radius bg-silk-900 border hairline-border space-y-4">
       {/* Header Enable Switch */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -159,11 +160,11 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
       {imageGen.enabled && (
         <div className="space-y-4 pt-3 border-t hairline-border">
           {/* Compact Mode Switcher: Reference / LoRA */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 bg-silk-950 border hairline-border">
+          <div className="grid grid-cols-2 gap-1.5 p-1 ui-surface-radius bg-silk-950 border hairline-border">
             <button
               type="button"
               onClick={() => onUpdateImageGen({ mode: 'reference' })}
-              className={`py-2 px-2.5 text-xs font-medium transition-colors ${
+              className={`py-2 px-2.5 ui-control-radius text-xs font-medium transition-colors ${
                 imageGen.mode !== 'lora'
                   ? 'btn-primary'
                   : 'text-silk-400 hover:text-[#ededee]'
@@ -174,7 +175,7 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
             <button
               type="button"
               onClick={() => onUpdateImageGen({ mode: 'lora' })}
-              className={`py-2 px-2.5 text-xs font-medium transition-colors ${
+              className={`py-2 px-2.5 ui-control-radius text-xs font-medium transition-colors ${
                 imageGen.mode === 'lora'
                   ? 'btn-primary'
                   : 'text-silk-400 hover:text-[#ededee]'
@@ -195,13 +196,13 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
                   <button
                     type="button"
                     onClick={onUseAvatarAsRef}
-                    className="px-2.5 py-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200 flex items-center gap-1.5"
+                    className="px-2.5 py-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200 flex items-center gap-1.5"
                   >
                     <Camera className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
                     <span>{t.useAvatarAsRefBtn}</span>
                   </button>
                 )}
-                <label className="px-2.5 py-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-[#ededee] cursor-pointer flex items-center gap-1.5">
+                <label className="px-2.5 py-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-[#ededee] cursor-pointer flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
                   <span>{isUploadingRefs ? '...' : t.addRefPhotos}</span>
                   <input
@@ -218,7 +219,7 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
             {(imageGen.referenceImages || []).length > 0 && (
               <div className="grid grid-cols-4 gap-2">
                 {(imageGen.referenceImages || []).map((src, idx) => (
-                  <div key={idx} className="relative aspect-square overflow-hidden border hairline-border bg-silk-950">
+                  <div key={idx} className="relative aspect-square ui-control-radius overflow-hidden border hairline-border bg-silk-950">
                     <img src={src} alt="" className="w-full h-full object-cover" />
                     <button
                       type="button"
@@ -250,13 +251,13 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
                 onUpdateImageGen({ styleHint: e.target.value });
               }}
               placeholder={t.autoImgWishPlaceholder}
-              className="w-full px-3 py-2 bg-silk-950 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
+              className="w-full px-3 py-2 ui-control-radius bg-silk-950 border hairline-border text-xs text-[#ededee] placeholder-silk-500 focus:outline-none focus:border-white/30"
             />
           </div>
 
           {/* Summary of AI-prepared LoRA / Prompt */}
           {(imageGen.loraName || imageGen.appearancePrompt) && (
-            <div className="p-2.5 bg-silk-950 border hairline-border text-[11px] space-y-1">
+            <div className="p-2.5 ui-surface-radius bg-silk-950 border hairline-border text-[11px] space-y-1">
               <div className="font-mono text-silk-400">{t.autoImgActiveModelLabel}</div>
               {imageGen.loraName && (
                 <div className="font-mono text-[#ededee] truncate">
@@ -274,7 +275,7 @@ export const AutoCharacterScenesCard: React.FC<AutoCharacterScenesCardProps> = (
             type="button"
             disabled={running}
             onClick={handlePrepare}
-            className="w-full py-2.5 px-4 btn-primary disabled:opacity-50 text-xs font-medium flex items-center justify-center gap-2"
+            className="w-full py-2.5 px-4 ui-control-radius btn-primary disabled:opacity-50 text-xs font-medium flex items-center justify-center gap-2"
           >
             <Cpu className="w-4 h-4" strokeWidth={1.6} />
             <span>{running ? t.autoImgPreparing : t.autoImgPrepareBtn}</span>

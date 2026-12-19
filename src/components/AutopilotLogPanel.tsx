@@ -35,7 +35,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
   }
 
   return (
-    <div className="space-y-2.5 p-3 bg-silk-950 border hairline-border">
+    <div className="space-y-2.5 p-3 ui-surface-radius bg-silk-950 border hairline-border">
       {/* Header status strip */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0 text-xs font-medium text-[#ededee]">
@@ -58,7 +58,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="flex items-center gap-1 px-2 py-1 bg-silk-850 hover:bg-silk-800 border hairline-border text-[11px] text-silk-200 shrink-0"
+            className="flex items-center gap-1 px-2 py-1 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-[11px] text-silk-200 shrink-0"
           >
             <Square className="w-3 h-3" strokeWidth={1.6} />
             <span>{t.autoImgCancelBtn}</span>
@@ -68,7 +68,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
 
       {/* Inline Guardrail Confirmation Card */}
       {pendingConfirm && onConfirm && (
-        <div className="p-3 bg-silk-900 border border-white/30 space-y-2">
+        <div className="p-3 ui-surface-radius bg-silk-900 border border-white/30 space-y-2">
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-silk-200 shrink-0 mt-0.5" strokeWidth={1.6} />
             <div className="min-w-0 flex-1 space-y-1">
@@ -88,14 +88,14 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
             <button
               type="button"
               onClick={() => onConfirm(false)}
-              className="px-3 py-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-300"
+              className="px-3 py-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-300"
             >
               {t.autoImgConfirmDeny}
             </button>
             <button
               type="button"
               onClick={() => onConfirm(true)}
-              className="px-3 py-1.5 btn-primary text-xs font-medium"
+              className="px-3 py-1.5 ui-control-radius btn-primary text-xs font-medium"
             >
               {t.autoImgConfirmAllow}
             </button>
@@ -109,7 +109,7 @@ export const AutopilotLogPanel: React.FC<AutopilotLogPanelProps> = ({
           {steps.map((s) => (
             <div
               key={s.id}
-              className="flex items-start gap-2 text-[11px] px-2 py-1.5 bg-silk-900 border hairline-border"
+              className="flex items-start gap-2 text-[11px] px-2 py-1.5 ui-control-radius bg-silk-900 border hairline-border"
             >
               <span className="mt-0.5 shrink-0">
                 {s.status === 'running' ? (

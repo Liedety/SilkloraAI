@@ -10,6 +10,20 @@ export interface ImageModelChoice {
   isActive?: boolean;
 }
 
+/** Resolves the API key used for cloud scene images: explicit sceneImageApiKeyId first, then activeApiKey. */
+export function resolveSceneImageApiKey(
+  settings: AppSettings | undefined,
+  activeApiKey: ApiKeyConfig | undefined,
+  apiKeys?: ApiKeyConfig[]
+): ApiKeyConfig | undefined {
+  const customId = settings?.sceneImageApiKeyId?.trim();
+  if (customId && Array.isArray(apiKeys) && apiKeys.length > 0) {
+    const found = apiKeys.find((k) => k.id === customId);
+    if (found) return found;
+  }
+  return activeApiKey;
+}
+
 export async function fetchImageModels(options: {
   apiKeyConfig?: ApiKeyConfig;
   isLocal?: boolean;
@@ -375,10 +389,44 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
   const model = modelOverride || settings?.sceneImageModel || (activeApiKey.provider === 'gemini' ? 'gemini-2.5-flash-image' : activeApiKey.provider === 'openai' ? 'gpt-image-1' : 'google/gemini-2.5-flash-image');
   onProgress?.({ stage: 'generating', progress: 25 });
 
-  // 1. Direct Google Gemini API
+  // 1. Direct Google Gemini / Imagen API
   if (activeApiKey.provider === 'gemini') {
     const cleanModel = model.replace(/^google\//i, '');
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(activeApiKey.key.trim())}`;
+    const apiKeyParam = encodeURIComponent(activeApiKey.key.trim());
+
+    // Imagen models (imagen-3*, imagen-4*) require `:predict` instead of `:generateContent`
+    if (/^imagen-/i.test(cleanModel)) {
+      const aspectRatio = aspect === 'landscape' ? '4:3' : aspect === 'square' ? '1:1' : '3:4';
+      const predUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:predict?key=${apiKeyParam}`;
+      const predRes = await fetch(predUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          instances: [{ prompt }],
+          parameters: { sampleCount: 1, aspectRatio },
+        }),
+      });
+      const predData = await predRes.json().catch(() => ({}));
+      if (!predRes.ok) {
+        throw new Error(predData?.error?.message || `Imagen API error (${predRes.status})`);
+      }
+      const pred = predData?.predictions?.[0];
+      const b64 = pred?.bytesBase64Encoded;
+      if (!b64) {
+        throw new Error('Imagen did not return image bytes.');
+      }
+      const mime = pred?.mimeType || 'image/png';
+      return {
+        imageData: `data:${mime};base64,${b64}`,
+        width,
+        height,
+        modelUsed: cleanModel,
+        backendUsed: 'cloud',
+      };
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${apiKeyParam}`;
     const parts: any[] = [];
     for (const ref of references.slice(0, 4)) {
       const sp = splitDataUrl(ref);
@@ -418,7 +466,7 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
     };
   }
 
-  // 2. OpenRouter (/api/v1/images + fallback to multimodal /chat/completions with modalities:["image","text"])
+  // 2. OpenRouter (/chat/completions with modalities:["image","text"] & /api/v1/images with real error reporting)
   if (activeApiKey.provider === 'openrouter') {
     const headers = {
       'Content-Type': 'application/json',
@@ -429,7 +477,7 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
     const allRefs = [...references.slice(0, 4), ...(initImage ? [initImage] : [])];
     const sizeStr = aspect === 'landscape' ? '4:3' : aspect === 'square' ? '1:1' : '3:4';
 
-    // Try OpenRouter dedicated images endpoint first when model isn't strictly chat-modality
+    let imagesEndpointError = '';
     try {
       const imgRes = await fetch('https://openrouter.ai/api/v1/images', {
         method: 'POST',
@@ -443,8 +491,8 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
           output_format: 'jpeg',
         }),
       });
+      const imgJson = await imgRes.json().catch(() => ({}));
       if (imgRes.ok) {
-        const imgJson = await imgRes.json();
         const first = imgJson?.data?.[0];
         if (first?.b64_json) {
           return { imageData: `data:image/jpeg;base64,${first.b64_json}`, width, height, modelUsed: model, backendUsed: 'cloud' };
@@ -452,9 +500,13 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
         if (first?.url) {
           return { imageData: first.url, width, height, modelUsed: model, backendUsed: 'cloud' };
         }
+        imagesEndpointError = 'Empty response from /api/v1/images';
+      } else {
+        imagesEndpointError = imgJson?.error?.message || `HTTP ${imgRes.status}`;
       }
-    } catch {
-      // fall through to /chat/completions multimodal image call
+    } catch (err: any) {
+      if (signal?.aborted) throw err;
+      imagesEndpointError = err?.message || 'Network error on /api/v1/images';
     }
 
     const content: any[] = [{ type: 'text', text: prompt }];
@@ -473,19 +525,42 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
     });
     const chatData = await chatRes.json().catch(() => ({}));
     if (!chatRes.ok) {
-      throw new Error(chatData?.error?.message || `OpenRouter image error (${chatRes.status})`);
+      const chatErr = chatData?.error?.message || `HTTP ${chatRes.status}`;
+      throw new Error(
+        imagesEndpointError
+          ? `OpenRouter image error (${chatErr}; /images: ${imagesEndpointError})`
+          : `OpenRouter image error (${chatErr})`
+      );
     }
     const msg = chatData?.choices?.[0]?.message;
     const imgOut = msg?.images?.[0]?.image_url?.url || msg?.images?.[0]?.url;
     if (imgOut) {
       return { imageData: imgOut, width, height, modelUsed: model, backendUsed: 'cloud' };
     }
-    throw new Error('OpenRouter response did not include a generated image.');
+    throw new Error(
+      imagesEndpointError
+        ? `OpenRouter did not return an image (/images: ${imagesEndpointError}).`
+        : 'OpenRouter response did not include a generated image.'
+    );
+  }
+
+  // Reject chat-only providers clearly instead of sending `/images/generations` to a 404 endpoint
+  if (activeApiKey.provider === 'anthropic' || activeApiKey.provider === 'deepseek' || activeApiKey.provider === 'groq') {
+    throw new Error(
+      `Provider "${activeApiKey.provider}" does not support image generation. Select a dedicated OpenRouter, Gemini, or OpenAI key for Scene Images in Settings.`
+    );
   }
 
   // 3. OpenAI / Custom OpenAI-compatible `/images/generations`
   const baseUrl = getProviderBaseUrl(activeApiKey);
   const size = aspect === 'landscape' ? '1536x1024' : aspect === 'square' ? '1024x1024' : '1024x1536';
+  const isGptImage = /^gpt-image-/i.test(model.replace(/^openai\//i, ''));
+  const oaiBody: Record<string, unknown> = {
+    model,
+    prompt,
+    size,
+    ...(!isGptImage ? { response_format: 'b64_json' } : {}),
+  };
   const oaiRes = await fetch(`${baseUrl}/images/generations`, {
     method: 'POST',
     headers: {
@@ -493,12 +568,7 @@ export async function generateSceneImage(params: SceneImageGenerationParams): Pr
       ...(activeApiKey.key?.trim() ? { Authorization: `Bearer ${activeApiKey.key.trim()}` } : {}),
     },
     signal,
-    body: JSON.stringify({
-      model,
-      prompt,
-      size,
-      response_format: 'b64_json',
-    }),
+    body: JSON.stringify(oaiBody),
   });
   const oaiJson = await oaiRes.json().catch(() => ({}));
   if (!oaiRes.ok) {

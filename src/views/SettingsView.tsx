@@ -25,7 +25,6 @@ import {
   Shield,
   Scan,
   Camera,
-  BookOpen,
   ChevronRight,
   ChevronDown,
   ArrowLeft,
@@ -51,7 +50,7 @@ import type {
 import { translations } from '../i18n';
 import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
-import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
+import { appToast } from '../components/AppDialog';
 import { StorageAndBackupPanel } from './settings/StorageAndBackupPanel';
 import { AutoImageConsoleCard } from './settings/AutoImageConsoleCard';
 import {
@@ -64,6 +63,8 @@ import {
   normalizeHubKey,
   AI_COMPONENTS,
   getComponentBackend,
+  getComponentAiConfig,
+  resolveSceneImageApiKey,
   RP_SAMPLER_PRESETS,
   resolveSamplerConfig,
   type ImageModelChoice,
@@ -138,6 +139,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const setComponentBackend = async (component: AiComponent, backend: AiBackend) => {
     await db.settings.update('default', { aiRouting: { ...(settings?.aiRouting || {}), [component]: backend } });
+  };
+  const setAllComponentsBackend = async (backend: AiBackend) => {
+    const nextRouting: Partial<Record<AiComponent, AiBackend>> = {};
+    for (const c of AI_COMPONENTS) nextRouting[c] = backend;
+    await db.settings.update('default', { aiRouting: nextRouting });
   };
   const hasActiveCloudKey = apiKeys.some((k) => k.isActive && k.key.trim().length > 0);
 
@@ -318,7 +324,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!file) return;
 
     if (file.size > 1024 * 1024) {
-      alert(language === 'ru' ? 'Файл слишком большой (максимум 1 МБ)' : 'File is too large (maximum 1 MB)');
+      appToast(language === 'ru' ? 'Файл слишком большой (максимум 1 МБ)' : 'File is too large (maximum 1 MB)', 'info');
       e.target.value = '';
       return;
     }
@@ -449,7 +455,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRefreshModels = async () => {
     const activeKey = apiKeys.find((k) => k.isActive);
     if (!activeKey) {
-      alert(t.activateKeyFirst);
+      appToast(t.activateKeyFirst, 'info');
       return;
     }
     setIsLoadingModels(true);
@@ -457,7 +463,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const list = await fetchAvailableModels(activeKey);
       setAvailableModels(list);
     } catch (err: any) {
-      alert(`${t.failedLoadModels}: ${err.message}`);
+      appToast(`${t.failedLoadModels}: ${err.message}`, 'error');
     } finally {
       setIsLoadingModels(false);
     }
@@ -474,7 +480,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRefreshVisionModels = async () => {
     const activeKey = apiKeys.find((k) => k.isActive);
     if (!activeKey) {
-      alert(t.activateKeyFirst);
+      appToast(t.activateKeyFirst, 'info');
       return;
     }
     setIsLoadingVisionModels(true);
@@ -482,7 +488,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const list = await fetchVisionModels(activeKey);
       setAvailableVisionModels(list);
     } catch (err: any) {
-      alert(`${t.failedLoadVisionModels}: ${err.message}`);
+      appToast(`${t.failedLoadVisionModels}: ${err.message}`, 'error');
     } finally {
       setIsLoadingVisionModels(false);
     }
@@ -494,22 +500,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const visionUsesCloud = getComponentBackend(settings, 'vision') === 'cloud';
   const sceneImageIsLocal = getComponentBackend(settings, 'sceneImage') === 'local';
 
+  const sceneImageApiKey = resolveSceneImageApiKey(settings, apiKeys.find((k) => k.isActive), apiKeys);
+
   const handleRefreshImageModels = async () => {
-    const activeKey = apiKeys.find((k) => k.isActive);
     if (sceneImageIsLocal) return;
-    if (!activeKey) {
-      alert(t.activateKeyFirst);
+    if (!sceneImageApiKey) {
+      appToast(t.activateKeyFirst, 'info');
       return;
     }
     setIsLoadingImageModels(true);
     try {
       const list = await fetchImageModels({
-        apiKeyConfig: activeKey,
+        apiKeyConfig: sceneImageApiKey,
         isLocal: false,
       });
       setImageModelsList(list);
     } catch (err: any) {
-      alert(`${t.failedLoadModels}: ${err.message}`);
+      appToast(`${t.failedLoadModels}: ${err.message}`, 'error');
     } finally {
       setIsLoadingImageModels(false);
     }
@@ -520,14 +527,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setImageModelsList([]);
       return;
     }
-    const activeKey = apiKeys.find((k) => k.isActive);
     fetchImageModels({
-      apiKeyConfig: activeKey,
+      apiKeyConfig: sceneImageApiKey,
       isLocal: false,
     })
       .then((list) => setImageModelsList(list))
       .catch(() => {});
-  }, [activeCategory, sceneImageIsLocal, apiKeys]);
+  }, [activeCategory, sceneImageIsLocal, sceneImageApiKey?.id, sceneImageApiKey?.provider, sceneImageApiKey?.key]);
 
   // Text Style Actions
   const handleOpenCreateStyle = () => {
@@ -682,7 +688,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setBackupStatus(language === 'ru' ? 'Данные восстановлены' : 'Backup restored');
         setTimeout(() => setBackupStatus(null), 2500);
       } catch (err: any) {
-        alert(err?.message || 'Restore failed');
+        appToast(err?.message || 'Restore failed', 'error');
       }
     };
     reader.readAsText(file);
@@ -733,8 +739,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return true;
   });
 
-  const [showSceneGuide, setShowSceneGuide] = useState(false);
-
   const routingItems: Array<[AiComponent, string, string]> = [
     ['chat', t.routingChat, t.routingChatDesc],
     ['ghostwriter', t.routingGhost, t.routingGhostDesc],
@@ -747,31 +751,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ['sceneImage', t.routingSceneImage, t.routingSceneImageDesc],
   ];
 
+  const resolveRoutingModelLabel = (id: AiComponent, current: AiBackend): string => {
+    if (current === 'local') {
+      if (id === 'sceneImage') return `${t.routingLocal}: sd-server`;
+      if (id === 'vision') return `${t.routingLocal}: mmproj`;
+      return `${t.routingLocal}: ${pingResult?.activeModel || (language === 'ru' ? 'активная модель' : 'active model')}`;
+    }
+    const activeKey = apiKeys.find((k) => k.isActive);
+    const keyForComp = id === 'sceneImage' ? sceneImageApiKey : activeKey;
+    const cfg = getComponentAiConfig(settings, keyForComp, id);
+    const providerTag = keyForComp?.name || keyForComp?.provider || '';
+    const modelName = cfg.textModel || '';
+    return providerTag ? `${t.routingCloud} (${providerTag}): ${modelName}` : `${t.routingCloud}: ${modelName}`;
+  };
+
   const renderRoutingBody = () => {
     const backends = AI_COMPONENTS.map((c) => getComponentBackend(settings, c));
     const usesCloud = backends.includes('cloud');
     const usesLocal = backends.includes('local');
+    const allCloud = backends.every((b) => b === 'cloud');
+    const allLocal = backends.every((b) => b === 'local');
     return (
       <div className="space-y-3 pt-3 border-t hairline-border">
-        <p className="text-xs text-silk-400 leading-relaxed">{t.routingDesc}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-silk-400 leading-relaxed flex-1 min-w-[180px]">{t.routingDesc}</p>
+          <div className="flex shrink-0 rounded-lg border hairline-border overflow-hidden text-[11px] bg-silk-950">
+            <button
+              type="button"
+              onClick={() => setAllComponentsBackend('cloud')}
+              className={`px-2.5 py-1.5 font-medium transition-colors ${
+                allCloud ? 'btn-primary' : 'text-silk-300 hover:text-[#ededee]'
+              }`}
+            >
+              {t.routingAllCloud}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAllComponentsBackend('local')}
+              className={`px-2.5 py-1.5 font-medium transition-colors ${
+                allLocal ? 'btn-primary' : 'text-silk-300 hover:text-[#ededee]'
+              }`}
+            >
+              {t.routingAllLocal}
+            </button>
+          </div>
+        </div>
         <div className="divide-y hairline-border">
           {routingItems.map(([id, label, desc]) => {
             const current = getComponentBackend(settings, id);
-            const isSceneRow = id === 'sceneAnalysis' || id === 'sceneImage';
+            const activeLabel = resolveRoutingModelLabel(id, current);
             return (
               <div key={id} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#ededee] flex items-center gap-1.5">
-                    <span>{label}</span>
-                    {isSceneRow && (
-                      <SceneHelpButton
-                        topic="sceneRouting"
-                        language={language}
-                        onOpenGuide={() => setShowSceneGuide(true)}
-                      />
-                    )}
-                  </div>
+                  <div className="text-xs font-medium text-[#ededee]">{label}</div>
                   <div className="text-[11px] text-silk-400 leading-snug">{desc}</div>
+                  <div className="text-[10px] font-mono text-silk-500 mt-0.5 break-all">
+                    {activeLabel}
+                  </div>
                 </div>
                 <div className="flex shrink-0 rounded-lg border hairline-border overflow-hidden text-xs bg-silk-950">
                   {(['cloud', 'local'] as AiBackend[]).map((b) => (
@@ -1517,21 +1553,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center gap-2 text-sm font-medium text-[#ededee]">
                 <Camera className="w-4 h-4 theme-accent-text" strokeWidth={1.6} />
                 <span>{t.sceneGenSettingsTitle}</span>
-                <SceneHelpButton
-                  topic="sceneRouting"
-                  language={language}
-                  onOpenGuide={() => setShowSceneGuide(true)}
-                />
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSceneGuide(true)}
-                  className="px-2.5 py-1 rounded-lg bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200 font-medium flex items-center gap-1 transition-colors"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
-                  <span>{t.sceneOpenGuideBtn}</span>
-                </button>
                 {!sceneImageIsLocal && !settings?.autoImageManager && (
                   <button
                     onClick={handleRefreshImageModels}
@@ -1556,14 +1579,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {!settings?.autoImageManager && (
               <>
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 text-xs text-silk-300 font-medium">
-                <span>{t.sceneAspectLabel}</span>
-                <SceneHelpButton
-                  topic="aspectRatio"
-                  language={language}
-                  onOpenGuide={() => setShowSceneGuide(true)}
-                />
-              </div>
+              <div className="text-xs text-silk-300 font-medium">{t.sceneAspectLabel}</div>
               <div className="grid grid-cols-3 gap-2">
                 {([
                   ['portrait', t.aspectPortrait],
@@ -1595,6 +1611,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             ) : (
               <>
+                <div className="space-y-1.5">
+                  <label className="block text-xs text-silk-300 font-medium">
+                    {t.sceneImageApiKeyLabel}
+                  </label>
+                  <AppSelect
+                    value={settings?.sceneImageApiKeyId || ''}
+                    title={t.sceneImageApiKeyLabel}
+                    placeholder={t.sceneImageApiKeyAuto}
+                    searchPlaceholder={t.selectSearchPlaceholder}
+                    emptyLabel={t.selectNoMatches}
+                    options={[
+                      { value: '', label: t.sceneImageApiKeyAuto },
+                      ...apiKeys.map((k) => ({
+                        value: k.id,
+                        label: k.name || k.provider,
+                        sublabel: k.provider,
+                      })),
+                    ]}
+                    onChange={(val) => db.settings.update('default', { sceneImageApiKeyId: val })}
+                  />
+                </div>
                 {isLoadingImageModels && (
                   <ActivityProgressBar
                     compact
@@ -2366,22 +2403,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="space-y-4">
         {/* GitHub Auto-Updates */}
         <div className="p-4 rounded-2xl bg-silk-900 border hairline-border space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-sm font-medium text-[#ededee]">
-                <ArrowDownCircle className="w-4 h-4 text-silk-400" strokeWidth={1.6} />
-                <span>{t.updatesSectionTitle}</span>
+                <ArrowDownCircle className="w-4 h-4 text-silk-400 shrink-0" strokeWidth={1.6} />
+                <span className="break-words">{t.updatesSectionTitle}</span>
               </div>
-              <p className="text-xs text-silk-400 mt-1 leading-snug">{t.updatesSectionDesc}</p>
+              <p className="text-xs text-silk-400 mt-1 leading-snug break-words">{t.updatesSectionDesc}</p>
             </div>
             <button
               type="button"
               onClick={handleCheckUpdates}
               disabled={isCheckingUpdates || isDownloadingApk}
-              className="h-8 px-3 rounded-lg bg-silk-850 hover:bg-silk-800 border hairline-border text-xs font-medium text-[#ededee] flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              className="min-h-8 py-1.5 px-3 rounded-lg bg-silk-850 hover:bg-silk-800 border hairline-border text-xs font-medium text-[#ededee] flex items-center justify-center gap-1.5 max-w-full sm:w-auto disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? 'animate-spin' : ''}`} strokeWidth={1.6} />
-              <span>{isCheckingUpdates ? t.updatesChecking : t.updatesCheckNow}</span>
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isCheckingUpdates ? 'animate-spin' : ''}`} strokeWidth={1.6} />
+              <span className="truncate">{isCheckingUpdates ? t.updatesChecking : t.updatesCheckNow}</span>
             </button>
           </div>
 
@@ -2684,12 +2721,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         onScanSuccess={handleQrScanSuccess}
         title={t.scanQrTitle}
         hint={t.scanQrHint}
-      />
-
-      <SceneGuideModal
-        isOpen={showSceneGuide}
-        onClose={() => setShowSceneGuide(false)}
-        language={language}
       />
     </div>
   );

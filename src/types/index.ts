@@ -337,6 +337,7 @@ export interface AppSettings {
   textModel: string;
   visionModel: string;
   sceneImageModel?: string;
+  sceneImageApiKeyId?: string;
   sceneAspectRatio?: 'portrait' | 'landscape' | 'square';
   textStyleId: string;
   theme: ThemeConfig;
