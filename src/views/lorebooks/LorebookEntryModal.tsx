@@ -80,14 +80,14 @@ export const LorebookEntryModal: React.FC<LorebookEntryModalProps> = ({
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 sm:p-5">
       <form
         onSubmit={handleConfirm}
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-silk-950 border border-white/25 overflow-hidden"
+        className="w-full max-w-2xl max-h-[90vh] flex flex-col ui-card-radius bg-silk-950 border border-white/25 overflow-hidden"
       >
         <div className="px-4 py-3 bg-silk-900 border-b hairline-border flex items-center justify-between gap-3 shrink-0">
           <h3 className="text-sm font-medium text-[#ededee] truncate">{t.lorebookEntryTitle}</h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300"
+            className="p-1.5 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-silk-300"
           >
             <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
@@ -104,7 +104,7 @@ export const LorebookEntryModal: React.FC<LorebookEntryModalProps> = ({
                 type="text"
                 value={draft.comment}
                 onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
-                className="w-full px-3 py-2 bg-silk-900 border hairline-border text-xs text-[#ededee] focus:outline-none focus:border-white/30"
+                className="w-full px-3 py-2 ui-control-radius bg-silk-900 border hairline-border text-xs text-[#ededee] focus:outline-none focus:border-white/30"
               />
             </div>
 
@@ -112,7 +112,7 @@ export const LorebookEntryModal: React.FC<LorebookEntryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setDraft({ ...draft, enabled: !draft.enabled })}
-                className={`flex-1 py-2 px-3 border text-xs font-medium transition-colors ${
+                className={`flex-1 py-2 px-3 ui-control-radius border text-xs font-medium transition-colors ${
                   draft.enabled
                     ? 'theme-accent-bg text-[var(--theme-on-accent)] border-white/30'
                     : 'bg-silk-900 hairline-border text-silk-400'
@@ -123,7 +123,7 @@ export const LorebookEntryModal: React.FC<LorebookEntryModalProps> = ({
               <button
                 type="button"
                 onClick={() => setDraft({ ...draft, constant: !draft.constant })}
-                className={`flex-[2] py-2 px-3 border text-xs font-medium transition-colors ${
+                className={`flex-[2] py-2 px-3 ui-control-radius border text-xs font-medium transition-colors ${
                   draft.constant
                     ? 'bg-silk-850 border-white/30 text-[#ededee]'
                     : 'bg-silk-900 hairline-border text-silk-400'
@@ -451,11 +451,11 @@ export const LorebookEntryModal: React.FC<LorebookEntryModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-300"
+            className="px-3.5 py-2 ui-control-radius bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-300"
           >
             {t.cancel}
           </button>
-          <button type="submit" className="px-4 py-2 btn-primary text-xs font-medium">
+          <button type="submit" className="px-4 py-2 ui-control-radius btn-primary text-xs font-medium">
             {t.save}
           </button>
         </div>

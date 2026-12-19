@@ -18,7 +18,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onChangeTab,
   language,
   hasUpdate = false,
-  appVersion = '2.1.2',
+  appVersion = '2.1.3',
 }) => {
   const t = translations[language];
 

@@ -241,10 +241,10 @@ export const RP_SAMPLER_PRESETS: Record<RpSamplerPreset, SamplerConfig> = {
     topP: 0.92,
     minP: 0.06,
     topK: 50,
-    repeatPenalty: 1.12,
+    repeatPenalty: 1.18,
     repeatLastN: 512,
-    frequencyPenalty: 0.25,
-    presencePenalty: 0.22,
+    frequencyPenalty: 0.42,
+    presencePenalty: 0.35,
     maxTokens: 480,
   },
   balanced: {

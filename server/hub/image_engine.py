@@ -45,6 +45,73 @@ except Exception:
 SDCPP_RELEASES_API = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest"
 SD_BIN_DIR = paths.BIN_DIR
 SD_MANIFEST_PATH = SD_BIN_DIR / "manifest.json"
+VALID_SD_SAMPLERS = (
+    "euler",
+    "euler_a",
+    "heun",
+    "dpm2",
+    "dpm++2s_a",
+    "dpm++2m",
+    "dpm++2mv2",
+    "ipndm",
+    "ipndm_v",
+    "lcm",
+    "ddim_trailing",
+    "tcd",
+    "res_multistep",
+    "res_2s",
+)
+
+_SAMPLER_ALIASES = {
+    "euler": "euler",
+    "keuler": "euler",
+    "eulernormal": "euler",
+    "eulera": "euler_a",
+    "eulerancestral": "euler_a",
+    "keulera": "euler_a",
+    "heun": "heun",
+    "dpm2": "dpm2",
+    "dpmpp2sa": "dpm++2s_a",
+    "dpm++2sa": "dpm++2s_a",
+    "dpm++2m": "dpm++2m",
+    "dpmpp2m": "dpm++2m",
+    "dpm2m": "dpm++2m",
+    "dpm++2mkarras": "dpm++2m",
+    "dpmpp2mkarras": "dpm++2m",
+    "dpm++2msgmuniform": "dpm++2m",
+    "dpmpp2msgmuniform": "dpm++2m",
+    "dpm++2mv2": "dpm++2mv2",
+    "dpmpp2mv2": "dpm++2mv2",
+    "dpm++2mv2karras": "dpm++2mv2",
+    "dpmpp2mv2karras": "dpm++2mv2",
+    "ipndm": "ipndm",
+    "ipndmv": "ipndm_v",
+    "lcm": "lcm",
+    "ddim": "ddim_trailing",
+    "ddimtrailing": "ddim_trailing",
+    "tcd": "tcd",
+    "resmultistep": "res_multistep",
+    "res2s": "res_2s",
+}
+
+
+def normalize_sd_sampler(raw: Any) -> str:
+    """Normalize a user/AI sampler name to a value supported by stable-diffusion.cpp.
+
+    Returns '' for empty, 'auto', or unrecognized names so callers can safely fall back.
+    """
+    text = str(raw or "").strip().lower()
+    if not text or text == "auto":
+        return ""
+    if text in VALID_SD_SAMPLERS:
+        return text
+    compact = re.sub(r"[\s_\-]+", "", text)
+    if compact in _SAMPLER_ALIASES:
+        return _SAMPLER_ALIASES[compact]
+    stripped = re.sub(r"(?:karras|sgmuniform|exponential|normal|simple|beta)$", "", compact)
+    return _SAMPLER_ALIASES.get(stripped, "")
+
+
 STEP_PROGRESS_RE = re.compile(r"(?:\|\s*|\bstep\s+)(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 DATA_URL_RE = re.compile(r"^data:([^;,]+);base64,(.+)$", re.DOTALL | re.IGNORECASE)
 
@@ -1069,8 +1136,14 @@ class ImageEngine:
                 else:
                     cfg_scale = 7.0
 
-        req_sampler = str(params.get("sampler") or "").strip().lower()
-        cfg_sampler = str(cfg.get("image_sampler") or "").strip().lower()
+        raw_req_sampler = str(params.get("sampler") or "").strip()
+        raw_cfg_sampler = str(cfg.get("image_sampler") or "").strip()
+        req_sampler = normalize_sd_sampler(raw_req_sampler)
+        cfg_sampler = normalize_sd_sampler(raw_cfg_sampler)
+        if raw_req_sampler and not req_sampler and raw_req_sampler.lower() != "auto":
+            logger.warning(f"Ignoring unsupported request sampler '{raw_req_sampler}'; using model default.")
+        if raw_cfg_sampler and not cfg_sampler and raw_cfg_sampler.lower() != "auto":
+            logger.warning(f"Ignoring unsupported saved image_sampler '{raw_cfg_sampler}'; using model default.")
         if req_sampler:
             sampler = req_sampler
         elif family in ("flux", "flux_kontext", "chroma", "qwen_image", "qwen_edit", "z_image", "sd3"):
@@ -1539,12 +1612,19 @@ class ImageEngine:
                     self._active_proc = proc
 
                 tail_logs: List[str] = []
+                head_logs: List[str] = []
+                error_logs: List[str] = []
                 sampling_done = False
                 if proc.stdout:
                     for raw_line in proc.stdout:
                         line = raw_line.strip()
                         if not line:
                             continue
+                        if len(head_logs) < 12:
+                            head_logs.append(line)
+                        low_line = line.lower()
+                        if any(tok in low_line for tok in ("error:", "invalid ", "unknown ", "failed", "cannot ", "missing ")) and len(error_logs) < 6:
+                            error_logs.append(line)
                         tail_logs.append(line)
                         if len(tail_logs) > 25:
                             tail_logs.pop(0)
@@ -1559,19 +1639,22 @@ class ImageEngine:
                                     sampling_done = True
                             elif sampling_done:
                                 self._update_job(job_id, stage="decoding", step=steps, total_steps=steps, progress=96.0)
-                        elif sampling_done and ("decoding" in line.lower() or "vae" in line.lower()):
+                        elif sampling_done and ("decoding" in low_line or "vae" in low_line):
                             self._update_job(job_id, stage="decoding", step=steps, total_steps=steps, progress=96.0)
 
                 rc = proc.wait()
-                return rc, tail_logs
+                joined_diag = "\n".join(head_logs + tail_logs).lower()
+                is_cli_usage = any(tok in joined_diag for tok in ("--autodl", "--allow-download-dir", "usage: ", "unknown option", "invalid sampling method"))
+                picked_logs = error_logs or (head_logs[:4] if is_cli_usage else tail_logs[-4:])
+                return rc, picked_logs, is_cli_usage
 
-        rc, tail_logs = _run_once(force_vae_on_cpu)
-        if (rc != 0 or not out_path.is_file()) and not force_vae_on_cpu and spec["has_gpu"] and not self._is_job_cancelled(job_id):
+        rc, err_logs, is_cli_usage = _run_once(force_vae_on_cpu)
+        if (rc != 0 or not out_path.is_file()) and not is_cli_usage and not force_vae_on_cpu and spec["has_gpu"] and not self._is_job_cancelled(job_id):
             logger.warning(f"sd-cli exited with code {rc}; retrying once with --vae-on-cpu to avoid final VAE OOM")
-            rc, tail_logs = _run_once(True)
+            rc, err_logs, is_cli_usage = _run_once(True)
 
         if rc != 0 or not out_path.is_file():
-            err_tail = " | ".join(tail_logs[-4:])
+            err_tail = " | ".join(err_logs[:4])
             raise RuntimeError(f"sd-cli exited with code {rc}: {err_tail or 'no output image generated'}")
 
         return {

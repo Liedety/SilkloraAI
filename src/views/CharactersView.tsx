@@ -20,7 +20,6 @@ import {
   Download,
   RefreshCw,
   Cpu,
-  BookOpen,
   Users,
   Eye,
 } from 'lucide-react';
@@ -33,7 +32,8 @@ import { ActivityProgressBar } from '../components/ActivityProgressBar';
 import { AppSelect } from '../components/AppSelect';
 import { LorebookPicker } from '../components/LorebookPicker';
 import { CharacterGeneratorModal } from './characters/CharacterGeneratorModal';
-import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
+import { AutoCharacterScenesCard } from './characters/AutoCharacterScenesCard';
+import { appConfirm, appToast } from '../components/AppDialog';
 import {
   describeCharacterPhotoWithVision,
   fetchLocalLoras,
@@ -352,8 +352,6 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
     }
   };
 
-  const [showSceneGuide, setShowSceneGuide] = useState(false);
-
   const handleUseAvatarAsRef = async () => {
     if (!isRasterImageDataUrl(avatar)) return;
     const current = [...(imageGen.referenceImages || [])];
@@ -388,14 +386,15 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       if (desc && desc.trim()) {
         updateImageGen({ appearancePrompt: desc.trim() });
       } else {
-        alert(
+        appToast(
           language === 'ru'
             ? 'Vision-модель вернула пустой ответ. Убедитесь, что на ПК загружена Vision-модель с mmproj или выбрана облачная Vision-модель.'
-            : 'Vision AI returned an empty description. Ensure a Vision model with mmproj is active on PC or configure a Cloud Vision model.'
+            : 'Vision AI returned an empty description. Ensure a Vision model with mmproj is active on PC or configure a Cloud Vision model.',
+          'info'
         );
       }
     } catch (err: any) {
-      alert(err?.message || 'Vision error');
+      appToast(err?.message || 'Vision error', 'error');
     } finally {
       setDescribingPhoto(false);
       setVisionChars(0);
@@ -540,7 +539,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       onDirtyChange(true, handleSaveCharacter);
       setShowEditModal(true);
     } catch (err: any) {
-      alert(t.importCardError + (err?.message || err));
+      appToast(t.importCardError + (err?.message || err), 'error');
     }
   };
 
@@ -586,7 +585,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   // Delete Character
   const handleDeleteCharacter = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm(t.confirmDeleteCharacter)) {
+    if (await appConfirm(t.confirmDeleteCharacter, { danger: true })) {
       const associatedChats = await db.chats.where('targetId').equals(id).toArray();
       for (const chat of associatedChats) {
         await db.messages.where('chatId').equals(chat.id).delete();
@@ -615,7 +614,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   // Delete Folder
   const handleDeleteFolder = async (folderId: string, folderName: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm(t.confirmDeleteFolder.replace('{name}', folderName))) {
+    if (await appConfirm(t.confirmDeleteFolder.replace('{name}', folderName), { danger: true })) {
       const charsInFolder = await db.characters.where('folderId').equals(folderId).toArray();
       for (const c of charsInFolder) {
         await db.characters.update(c.id, { folderId: null });
@@ -732,7 +731,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
   const handleRunAiGenerator = async () => {
     if (!effectiveApiKey || (!effectiveApiKey.key.trim() && !isLocal)) {
-      alert(language === 'ru' ? 'Сначала настройте подключение к ИИ во вкладке Настройки.' : 'Please configure AI connection in the Settings tab first.');
+      appToast(language === 'ru' ? 'Сначала настройте подключение к ИИ во вкладке Настройки.' : 'Please configure AI connection in the Settings tab first.', 'info');
       return;
     }
     setGenStartedAt(Date.now());
@@ -786,7 +785,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       }
       setShowGeneratorModal(false);
     } catch (err: any) {
-      alert(language === 'ru' ? `Ошибка генерации: ${err.message}` : `Generation failed: ${err.message}`);
+      appToast(language === 'ru' ? `Ошибка генерации: ${err.message}` : `Generation failed: ${err.message}`, 'error');
     } finally {
       setIsGenerating(false);
     }
@@ -1499,43 +1498,43 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                 </div>
               )}
 
-              {editorTab === 'scenes' && (
+              {editorTab === 'scenes' && settings?.autoImageManager && (
+                <AutoCharacterScenesCard
+                  language={language}
+                  settings={settings}
+                  activeApiKey={activeApiKey}
+                  characterName={name}
+                  characterDescription={description}
+                  characterScenario={scenario}
+                  avatar={avatar}
+                  imageGen={imageGen}
+                  isUploadingRefs={isUploadingRefs}
+                  onUpdateImageGen={updateImageGen}
+                  onUploadRefPhotos={handleUploadRefPhotos}
+                  onUseAvatarAsRef={handleUseAvatarAsRef}
+                />
+              )}
+
+              {editorTab === 'scenes' && !settings?.autoImageManager && (
                 <div className="p-4 rounded-xl bg-silk-900 border hairline-border space-y-4">
-                  {/* Enable Switch + Full Guide Button */}
+                  {/* Enable Switch */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-medium text-[#ededee]">{t.enableSceneImageGen}</span>
-                      <SceneHelpButton
-                        topic="enableScene"
-                        language={language}
-                        onOpenGuide={() => setShowSceneGuide(true)}
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowSceneGuide(true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-silk-850 hover:bg-silk-800 border hairline-border text-xs text-silk-200 font-medium flex items-center gap-1.5 transition-colors"
-                      >
-                        <BookOpen className="w-3.5 h-3.5 text-silk-400" strokeWidth={1.6} />
-                        <span>{t.sceneOpenGuideBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateImageGen({ enabled: !imageGen.enabled })}
-                        className={`relative w-11 h-6 border border-white/25 transition-colors ${
-                          imageGen.enabled ? 'theme-accent-bg' : 'bg-silk-850'
+                    <span className="text-sm font-medium text-[#ededee]">{t.enableSceneImageGen}</span>
+                    <button
+                      type="button"
+                      onClick={() => updateImageGen({ enabled: !imageGen.enabled })}
+                      className={`relative w-11 h-6 border border-white/25 transition-colors ${
+                        imageGen.enabled ? 'theme-accent-bg' : 'bg-silk-850'
+                      }`}
+                    >
+                      <div
+                        className={`absolute top-1 left-1 w-4 h-4 transition-transform ${
+                          imageGen.enabled
+                            ? 'translate-x-5 bg-[var(--theme-on-accent)]'
+                            : 'translate-x-0 bg-[#ededee]'
                         }`}
-                      >
-                        <div
-                          className={`absolute top-1 left-1 w-4 h-4 transition-transform ${
-                            imageGen.enabled
-                              ? 'translate-x-5 bg-[var(--theme-on-accent)]'
-                              : 'translate-x-0 bg-[#ededee]'
-                          }`}
-                        />
-                      </button>
-                    </div>
+                      />
+                    </button>
                   </div>
                   <p className="text-xs text-silk-400">{t.advancedSettingsHint}</p>
 
@@ -1543,16 +1542,9 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                     <div className="space-y-4 pt-3 border-t hairline-border">
                       {/* Likeness Mode Segmented Switcher */}
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-silk-300">
-                            {language === 'ru' ? 'Способ сохранения внешности' : 'Character likeness mode'}
-                          </span>
-                          <SceneHelpButton
-                            topic="modeSelect"
-                            language={language}
-                            onOpenGuide={() => setShowSceneGuide(true)}
-                          />
-                        </div>
+                        <span className="text-xs font-medium text-silk-300">
+                          {language === 'ru' ? 'Способ сохранения внешности' : 'Character likeness mode'}
+                        </span>
                         <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-silk-950 border hairline-border">
                           <button
                             type="button"
@@ -1588,14 +1580,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                       {/* Reference Photo Pack */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-medium text-silk-300">{t.refPhotosLabel}</span>
-                            <SceneHelpButton
-                              topic="refPhotos"
-                              language={language}
-                              onOpenGuide={() => setShowSceneGuide(true)}
-                            />
-                          </div>
+                          <span className="text-xs font-medium text-silk-300">{t.refPhotosLabel}</span>
                           <div className="flex items-center gap-1.5">
                             {isRasterImageDataUrl(avatar) && (imageGen.referenceImages || []).length < 4 && (
                               <button
@@ -1656,14 +1641,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                       {/* Visual Appearance & Style Hint */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-1.5">
-                            <label className="text-xs font-medium text-silk-300">{t.appearancePromptLabel}</label>
-                            <SceneHelpButton
-                              topic="appearancePrompt"
-                              language={language}
-                              onOpenGuide={() => setShowSceneGuide(true)}
-                            />
-                          </div>
+                          <label className="text-xs font-medium text-silk-300">{t.appearancePromptLabel}</label>
                           <button
                             type="button"
                             disabled={
@@ -1698,14 +1676,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                       </div>
 
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <label className="text-xs font-medium text-silk-300">{t.styleHintLabel}</label>
-                          <SceneHelpButton
-                            topic="styleHint"
-                            language={language}
-                            onOpenGuide={() => setShowSceneGuide(true)}
-                          />
-                        </div>
+                        <label className="text-xs font-medium text-silk-300">{t.styleHintLabel}</label>
                         <input
                           type="text"
                           value={imageGen.styleHint || ''}
@@ -1772,14 +1743,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                         return (
                           <div className="pt-3 border-t hairline-border space-y-3">
                             <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5">
-                                <label className="text-xs font-medium text-silk-300">{t.loraFileLabel}</label>
-                                <SceneHelpButton
-                                  topic="loraAdapter"
-                                  language={language}
-                                  onOpenGuide={() => setShowSceneGuide(true)}
-                                />
-                              </div>
+                              <label className="text-xs font-medium text-silk-300">{t.loraFileLabel}</label>
                               <button
                                 type="button"
                                 disabled={isLoadingLoras}
@@ -1847,7 +1811,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                                           await selectLocalImageModel(settings?.localHubUrl, compatReady.filename, settings?.localHubKey);
                                           await loadLocalLoras(false);
                                         } catch (err: any) {
-                                          alert(err?.message || 'Switch failed');
+                                          appToast(err?.message || 'Switch failed', 'error');
                                         } finally {
                                           setSwitchingHubModel(false);
                                         }
@@ -1863,14 +1827,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
                             <div className="grid grid-cols-2 gap-3">
                               <div>
-                                <div className="flex items-center justify-between gap-1 mb-1">
-                                  <label className="text-[11px] text-silk-400">{t.loraTriggerLabel}</label>
-                                  <SceneHelpButton
-                                    topic="loraTrigger"
-                                    language={language}
-                                    onOpenGuide={() => setShowSceneGuide(true)}
-                                  />
-                                </div>
+                                  <label className="block text-[11px] text-silk-400 mb-1">{t.loraTriggerLabel}</label>
                                 <input
                                   type="text"
                                   value={imageGen.loraTrigger || ''}
@@ -1880,16 +1837,9 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                                 />
                               </div>
                               <div>
-                                <div className="flex items-center justify-between gap-1 mb-1">
-                                  <label className="text-[11px] text-silk-400 tabular-nums">
+                                  <label className="block text-[11px] text-silk-400 tabular-nums mb-1">
                                     {t.loraWeightLabel}: {(imageGen.loraWeight ?? 0.85).toFixed(2)}
                                   </label>
-                                  <SceneHelpButton
-                                    topic="loraStrength"
-                                    language={language}
-                                    onOpenGuide={() => setShowSceneGuide(true)}
-                                  />
-                                </div>
                                 <input
                                   type="range"
                                   min="0.2"
@@ -1904,14 +1854,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
                             {/* Train on Hub from uploaded refs */}
                             <div className="pt-2 border-t hairline-border space-y-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] text-silk-400">{t.loraTrainBaseLabel}</span>
-                                <SceneHelpButton
-                                  topic="loraTrain"
-                                  language={language}
-                                  onOpenGuide={() => setShowSceneGuide(true)}
-                                />
-                              </div>
+                              <span className="block text-[11px] text-silk-400">{t.loraTrainBaseLabel}</span>
                               <AppSelect
                                 disabled={trainableCheckpoints.length === 0}
                                 value={trainableCheckpoints.length > 0 ? selectedTrainBaseModel : ''}
@@ -2091,12 +2034,6 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
           }
         }}
         onClose={() => setCropperOpen(false)}
-      />
-
-      <SceneGuideModal
-        isOpen={showSceneGuide}
-        onClose={() => setShowSceneGuide(false)}
-        language={language}
       />
     </div>
   );

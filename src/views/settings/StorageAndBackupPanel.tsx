@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Download, HardDrive, Trash2, Upload } from 'lucide-react';
 import { db } from '../../db';
+import { appConfirm, appToast } from '../../components/AppDialog';
 import { translations } from '../../i18n';
 import type { Language } from '../../types';
 import {
@@ -96,7 +97,7 @@ export const StorageAndBackupPanel: React.FC<StorageAndBackupPanelProps> = ({
 
       flashNote(t.backupSavedSuccess.replace('{file}', res.relativePath || res.fileName));
     } catch (err: any) {
-      alert(err?.message || 'Backup export failed');
+      appToast(err?.message || 'Backup export failed', 'error');
     } finally {
       setIsBusy(false);
       setPackProgress(null);
@@ -132,7 +133,7 @@ export const StorageAndBackupPanel: React.FC<StorageAndBackupPanelProps> = ({
       });
       flashNote(t.backupRestoredSuccess);
     } catch (err: any) {
-      alert(err?.message || 'Restore failed');
+      appToast(err?.message || 'Restore failed', 'error');
     } finally {
       setIsBusy(false);
     }
@@ -149,8 +150,9 @@ export const StorageAndBackupPanel: React.FC<StorageAndBackupPanelProps> = ({
       flashNote(t.storageCleanedDone.replace('{count}', '0'));
       return;
     }
-    const ok = window.confirm(
-      t.storageConfirmDeleteScenes.replace('{count}', String(plan.deleteAssetIds.length))
+    const ok = await appConfirm(
+      t.storageConfirmDeleteScenes.replace('{count}', String(plan.deleteAssetIds.length)),
+      { danger: true }
     );
     if (!ok) return;
 

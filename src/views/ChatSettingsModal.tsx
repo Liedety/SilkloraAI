@@ -13,7 +13,6 @@ import {
   MapPin,
   Lock,
   Unlock,
-  BookOpen,
   ChevronDown,
   ChevronUp,
   type LucideIcon,
@@ -29,7 +28,7 @@ import { AvatarImage } from '../components/AvatarImage';
 import { AppSelect } from '../components/AppSelect';
 import { LorebookPicker } from '../components/LorebookPicker';
 import { MemoryGraphView } from '../components/MemoryGraphView';
-import { SceneGuideModal, SceneHelpButton } from '../components/SceneHelp';
+import { appToast } from '../components/AppDialog';
 import {
   clampRelationshipScore,
   filterRelationshipTargets,
@@ -57,7 +56,6 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
 }) => {
   const t = translations[language];
   const [activeTab, setActiveTab] = useState<'roleplay' | 'relations' | 'memory' | 'history'>('roleplay');
-  const [showSceneGuide, setShowSceneGuide] = useState(false);
 
   const allCharacters = useLiveQuery(() => db.characters.toArray()) || [];
   const allSessions = useLiveQuery(
@@ -172,7 +170,7 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
 
   const handleDeleteSession = async (id: string) => {
     if (allSessions.length <= 1) {
-      alert(language === 'ru' ? 'Нельзя удалить единственную сессию.' : 'Cannot delete the only remaining session.');
+      appToast(language === 'ru' ? 'Нельзя удалить единственную сессию.' : 'Cannot delete the only remaining session.', 'info');
       return;
     }
     await db.chats.delete(id);
@@ -380,21 +378,8 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
                   <div className="flex items-center gap-1.5 text-xs font-medium text-[#ededee]">
                     <MapPin className="w-3.5 h-3.5 theme-accent-text shrink-0" strokeWidth={1.6} />
                     <span>{t.sceneAnchorSectionTitle}</span>
-                    <SceneHelpButton
-                      topic="locationAnchor"
-                      language={language}
-                      onOpenGuide={() => setShowSceneGuide(true)}
-                    />
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowSceneGuide(true)}
-                      className="px-2.5 py-1 bg-silk-850 hover:bg-silk-800 border hairline-border text-[11px] font-medium text-silk-200 flex items-center gap-1"
-                    >
-                      <BookOpen className="w-3 h-3 text-silk-400" strokeWidth={1.6} />
-                      <span>{t.sceneOpenGuideBtn}</span>
-                    </button>
                     {session.sceneState && (
                       <button
                         type="button"
@@ -822,12 +807,6 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
           )}
         </div>
       </div>
-
-      <SceneGuideModal
-        isOpen={showSceneGuide}
-        onClose={() => setShowSceneGuide(false)}
-        language={language}
-      />
     </div>
   );
 };

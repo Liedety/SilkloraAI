@@ -11,6 +11,7 @@ export type SlashCommandId =
   | '/summary'
   | '/action'
   | '/memory'
+  | '/state'
   | '/reset';
 
 export interface SlashCommandMeta {
@@ -25,6 +26,7 @@ export const SLASH_COMMAND_LIST: SlashCommandMeta[] = [
   { id: '/summary', aliases: ['/summary', '/сводка', '/пересказ'] },
   { id: '/action', aliases: ['/action', '/действие'] },
   { id: '/memory', aliases: ['/memory', '/память'] },
+  { id: '/state', aliases: ['/state', '/состояние', '/трекер', '/статус'] },
   { id: '/reset', aliases: ['/reset', '/сброс'] },
 ];
 

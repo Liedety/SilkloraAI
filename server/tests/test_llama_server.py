@@ -183,11 +183,13 @@ class LlamaServerTests(unittest.TestCase):
 
         class FakeSseResp:
             status_code = 200
+            encoding = "ISO-8859-1"
 
-            def iter_lines(self, decode_unicode=True):
-                yield 'data: {"choices":[{"delta":{"content":"Hi"}}]}'
-                yield 'data: {"choices":[{"delta":{"content":" there"}}]}'
-                yield "data: [DONE]"
+            def iter_lines(self, decode_unicode=False):
+                assert decode_unicode is False
+                yield 'data: {"choices":[{"delta":{"content":"Hi"}}]}'.encode("utf-8")
+                yield 'data: {"choices":[{"delta":{"content":" Привет, мир!"}}]}'.encode("utf-8")
+                yield b"data: [DONE]"
 
             def close(self):
                 closed.append(True)
@@ -195,7 +197,9 @@ class LlamaServerTests(unittest.TestCase):
         with mock.patch("hub.llama_server.requests.post", return_value=FakeSseResp()):
             gen = model.create_chat_completion(stream=True, messages=[{"role": "user", "content": "hi"}])
             first = next(gen)
+            second = next(gen)
             self.assertEqual(first["choices"][0]["delta"]["content"], "Hi")
+            self.assertEqual(second["choices"][0]["delta"]["content"], " Привет, мир!")
             gen.close()
         self.assertEqual(closed, [True])
 
@@ -207,6 +211,37 @@ class LlamaServerTests(unittest.TestCase):
         with mock.patch("hub.llama_server.requests.post", return_value=tok_resp):
             toks = model.tokenize(b"hello world", add_bos=True)
         self.assertEqual(toks, [1, 2, 3, 4])
+
+    def test_sse_utf8_cyrillic_and_http_error_decoding(self):
+        import io
+        import requests
+
+        proc = types.SimpleNamespace(base_url="http://127.0.0.1:9999", alias="demo.gguf", stop=mock.MagicMock())
+        model = llama_server.LlamaServerModel(proc)
+
+        sse_body = (
+            'data: {"choices":[{"delta":{"content":"Привет, "}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"чем могу помочь сегодня?"}}]}\n\n'
+            'data: [DONE]\n\n'
+        ).encode("utf-8")
+        resp = requests.Response()
+        resp.status_code = 200
+        resp.headers["Content-Type"] = "text/event-stream"
+        resp.encoding = requests.utils.get_encoding_from_headers(resp.headers)
+        self.assertEqual(resp.encoding, "ISO-8859-1")
+        resp.raw = io.BytesIO(sse_body)
+
+        with mock.patch("hub.llama_server.requests.post", return_value=resp):
+            chunks = list(model.create_chat_completion(stream=True, messages=[{"role": "user", "content": "привет"}]))
+        text = "".join(c["choices"][0]["delta"]["content"] for c in chunks)
+        self.assertEqual(text, "Привет, чем могу помочь сегодня?")
+
+        err_resp = requests.Response()
+        err_resp.status_code = 500
+        err_resp.headers["Content-Type"] = "text/plain"
+        err_resp.encoding = "ISO-8859-1"
+        err_resp._content = "Ошибка загрузки модели".encode("utf-8")
+        self.assertEqual(llama_server._extract_http_error(err_resp), "Ошибка загрузки модели")
 
     def test_engine_uses_llama_server_manifest_and_falls_back_when_absent(self):
         with tempfile.TemporaryDirectory() as tmp:

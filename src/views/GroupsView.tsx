@@ -17,6 +17,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { db } from '../db';
+import { appConfirm, appToast } from '../components/AppDialog';
 import type { Group, ImageCropOffset, Language } from '../types';
 import { translations } from '../i18n';
 import { ImageCropperModal } from '../components/ImageCropperModal';
@@ -215,12 +216,12 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
 
   const handleOpenRolesModal = () => {
     if (!effectiveApiKey || (!effectiveApiKey.key.trim() && !isLocal)) {
-      alert(language === 'ru' ? 'Настройте подключение к ИИ в Настройках.' : 'Configure AI connection in Settings.');
+      appToast(language === 'ru' ? 'Настройте подключение к ИИ в Настройках.' : 'Configure AI connection in Settings.', 'error');
       return;
     }
     const selectedChars = characters.filter((c) => currentFormRef.current.characterIds.includes(c.id));
     if (selectedChars.length === 0) {
-      alert(language === 'ru' ? 'Сначала выберите участников группы.' : 'Select group members first.');
+      appToast(language === 'ru' ? 'Сначала выберите участников группы.' : 'Select group members first.', 'info');
       return;
     }
     setRolesConcept('');
@@ -245,7 +246,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
       syncFormRef({ characterRoles: generated });
       setShowRolesModal(false);
     } catch (err: any) {
-      alert(language === 'ru' ? `Ошибка генерации ролей: ${err.message}` : `AI Roles error: ${err.message}`);
+      appToast(language === 'ru' ? `Ошибка генерации ролей: ${err.message}` : `AI Roles error: ${err.message}`, 'error');
     } finally {
       setIsGeneratingRoles(false);
     }
@@ -253,7 +254,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
 
   const handleRunAiGroupGen = async () => {
     if (!effectiveApiKey || (!effectiveApiKey.key.trim() && !isLocal)) {
-      alert(language === 'ru' ? 'Настройте подключение к ИИ в Настройках.' : 'Configure AI connection in Settings.');
+      appToast(language === 'ru' ? 'Настройте подключение к ИИ в Настройках.' : 'Configure AI connection in Settings.', 'error');
       return;
     }
     if (!genConcept.trim()) return;
@@ -278,7 +279,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
       });
       setShowGenModal(false);
     } catch (err: any) {
-      alert(language === 'ru' ? `Ошибка генерации группы: ${err.message}` : `Group generation error: ${err.message}`);
+      appToast(language === 'ru' ? `Ошибка генерации группы: ${err.message}` : `Group generation error: ${err.message}`, 'error');
     } finally {
       setIsGeneratingGroup(false);
     }
@@ -340,7 +341,7 @@ export const GroupsView: React.FC<GroupsViewProps> = ({
 
   const handleDeleteGroup = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm(t.confirmDeleteGroup)) {
+    if (await appConfirm(t.confirmDeleteGroup, { danger: true })) {
       const associatedChats = await db.chats.where('targetId').equals(id).toArray();
       for (const chat of associatedChats) {
         await db.messages.where('chatId').equals(chat.id).delete();
